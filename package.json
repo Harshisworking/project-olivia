@@ -1,0 +1,9 @@
+{
+  "name": "project-olivia",
+  "private": true,
+  "scripts": {
+    "typecheck": "pnpm -r typecheck",
+    "dev:agent": "pnpm --filter @olivia/agent dev",
+    "dev:web": "pnpm --filter @olivia/web dev"
+  }
+}
