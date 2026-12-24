@@ -1,9 +1,17 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ContainerAction, DetectedRuntime, ProvisionDatabaseAgentPayload, ProvisionDatabaseAgentResponse } from "@olivia/shared";
+import {
+    ContainerAction,
+    DetectedRuntime,
+    ProvisionDatabaseAgentPayload,
+    ProvisionDatabaseAgentResponse,
+} from "@olivia/shared";
 import { detectAndPrepareDockerfile, DetectionResult } from "./detector.js";
 import { runCommand } from "./runner.js";
+
+const DOCKER_SAFE_NAME_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
+const DNS_NAME_REGEX = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 
 export interface DeployOptions {
     deploymentId: string;
@@ -13,7 +21,8 @@ export interface DeployOptions {
     hostPort: number;
     envVars?: Record<string, string>;
     onLog: (line: string) => void;
-    networkName?:string;
+    networkName?: string;
+    networkAlias?: string;
 }
 
 export interface DeployResult {
@@ -24,7 +33,12 @@ export interface DeployResult {
     generatedDockerfile: boolean;
 }
 
-async function cloneRepo(repoUrl: string, branch: string, workspaceDir: string, onLog: (line: string) => void): Promise<void> {
+async function cloneRepo(
+    repoUrl: string,
+    branch: string,
+    workspaceDir: string,
+    onLog: (line: string) => void
+): Promise<void> {
     if (fs.existsSync(workspaceDir)) {
         fs.rmSync(workspaceDir, { recursive: true, force: true });
     }
@@ -33,7 +47,11 @@ async function cloneRepo(repoUrl: string, branch: string, workspaceDir: string, 
 
     try {
         onLog(`Cloning ${repoUrl} (branch: ${branch})...`);
-        await runCommand("git", ["clone", "--depth", "1", "--branch", branch, repoUrl, workspaceDir], { timeoutMs: 60_000, onStdout: onLog, onStderr: onLog })
+        await runCommand(
+            "git",
+            ["clone", "--depth", "1", "--branch", branch, repoUrl, workspaceDir],
+            { timeoutMs: 60_000, onStdout: onLog, onStderr: onLog }
+        );
     } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         onLog(`Git clone failed: ${message}`);
@@ -41,14 +59,27 @@ async function cloneRepo(repoUrl: string, branch: string, workspaceDir: string, 
     }
 }
 
-
-async function buildImage(workspaceDir: string, imageTag: string, onLog: (line: string) => void): Promise<DetectionResult> {
+async function buildImage(
+    workspaceDir: string,
+    imageTag: string,
+    onLog: (line: string) => void,
+    envVars?: Record<string, string>
+): Promise<DetectionResult> {
     try {
         onLog(`Auto Detecting the project requirements and custom dockerfile`);
-        const detection = detectAndPrepareDockerfile(workspaceDir);
+        const envKeys = Object.keys(envVars ?? {});
+        const detection = detectAndPrepareDockerfile(workspaceDir, envKeys);
+
+        const buildArgs = Object.entries(envVars ?? {})
+            .filter(([key]) => key.startsWith("VITE_") || key.startsWith("NEXT_PUBLIC_"))
+            .flatMap(([key, value]) => ["--build-arg", `${key}=${value}`]);
 
         onLog(`Building the Project...`);
-        await runCommand("docker", ["build", "-t", imageTag, workspaceDir], { timeoutMs: 300_000, onStdout: onLog, onStderr: onLog });
+        await runCommand("docker", ["build", ...buildArgs, "-t", imageTag, workspaceDir], {
+            timeoutMs: 300_000,
+            onStdout: onLog,
+            onStderr: onLog,
+        });
         return detection;
     } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -57,16 +88,52 @@ async function buildImage(workspaceDir: string, imageTag: string, onLog: (line: 
     }
 }
 
-async function startSandboxedContainer(opts: DeployOptions, containerPort: number, imageTag: string,networkName?:string): Promise<string> {
+function buildEnvFileContent(envVars: Record<string, string>): string {
+    return Object.entries(envVars)
+        .map(([k, v]) => {
+            if (/[\r\n]/.test(k) || /[\r\n]/.test(v)) {
+                throw new Error(`Invalid newline character in environment variable "${k}"`);
+            }
+            return `${k}=${v}`;
+        })
+        .join("\n");
+}
+
+async function startSandboxedContainer(
+    opts: DeployOptions,
+    containerPort: number,
+    imageTag: string,
+    networkName?: string,
+    networkAlias?: string
+): Promise<string> {
     const containerName = `olivia-app-${opts.projectSlug}`;
+
+    // Pre-flight validation & network setup BEFORE touching the live container
+    if (!DOCKER_SAFE_NAME_REGEX.test(containerName)) {
+        throw new Error("Invalid container name");
+    }
+    if (!DOCKER_SAFE_NAME_REGEX.test(opts.deploymentId)) {
+        throw new Error("Invalid deployment ID");
+    }
+    if (networkName) {
+        if (!DOCKER_SAFE_NAME_REGEX.test(networkName)) {
+            throw new Error("Invalid network name");
+        }
+        if (networkAlias && !DNS_NAME_REGEX.test(networkAlias)) {
+            throw new Error("Invalid network alias");
+        }
+        await ensureDockerNetwork(networkName);
+    }
+
+    const envEntries = Object.entries(opts.envVars ?? {});
+    const envContent =
+        envEntries.length > 0 ? buildEnvFileContent(opts.envVars ?? {}) : undefined;
+
     let envFilePath: string | undefined;
     try {
-        await runCommand("docker", ["rm", "-f", containerName]).catch(() => { });
-        const envEntries = Object.entries(opts.envVars ?? {});
-        if (envEntries.length > 0) {
-            const envContent = envEntries.map(([k, v]) => `${k}=${v}`).join("\n");
+        if (envContent !== undefined) {
             envFilePath = path.join(os.tmpdir(), `olivia-env-${opts.deploymentId}.env`);
-            fs.writeFileSync(envFilePath, envContent);
+            fs.writeFileSync(envFilePath, envContent, { mode: 0o600 });
         }
 
         const args: string[] = [
@@ -102,12 +169,17 @@ async function startSandboxedContainer(opts: DeployOptions, containerPort: numbe
             args.push("--env-file", envFilePath);
         }
 
-        if(networkName) {
-            await ensureDockerNetwork(networkName);
-            args.push("--network",networkName);
-        };
+        if (networkName) {
+            args.push("--network", networkName);
+            if (networkAlias) {
+                args.push("--network-alias", networkAlias);
+            }
+        }
+
         args.push(imageTag);
 
+        // Remove the old container only after all pre-flight checks & env-file creation succeeded
+        await runCommand("docker", ["rm", "-f", containerName]).catch(() => {});
 
         const result = await runCommand("docker", args);
         return result.stdout.trim();
@@ -118,17 +190,31 @@ async function startSandboxedContainer(opts: DeployOptions, containerPort: numbe
     }
 }
 
-
 export async function deployContainer(opts: DeployOptions): Promise<DeployResult> {
+    if (!DOCKER_SAFE_NAME_REGEX.test(opts.projectSlug)) {
+        throw new Error("Invalid project slug");
+    }
+    if (!DOCKER_SAFE_NAME_REGEX.test(opts.deploymentId)) {
+        throw new Error("Invalid deployment ID");
+    }
+
     const workspaceDir = path.join(os.tmpdir(), "olivia-builds", opts.deploymentId);
     const imageTag = `olivia-${opts.projectSlug}:${opts.deploymentId}`;
+    let imageBuilt = false;
+
     try {
         await cloneRepo(opts.repoUrl, opts.branch, workspaceDir, opts.onLog);
-        const detection = await buildImage(workspaceDir, imageTag, opts.onLog);
+        const detection = await buildImage(workspaceDir, imageTag, opts.onLog, opts.envVars);
+        imageBuilt = true;
 
         opts.onLog(`Starting sandboxed container on 127.0.0.1:${opts.hostPort}...`);
-        const containerId = await startSandboxedContainer(opts, detection.containerPort, imageTag, opts.networkName);
-
+        const containerId = await startSandboxedContainer(
+            opts,
+            detection.containerPort,
+            imageTag,
+            opts.networkName,
+            opts.networkAlias
+        );
 
         opts.onLog(`Container started successfully (${containerId.slice(0, 12)})`);
 
@@ -139,17 +225,39 @@ export async function deployContainer(opts: DeployOptions): Promise<DeployResult
             containerPort: detection.containerPort,
             generatedDockerfile: detection.generatedDockerfile,
         };
+    } catch (err) {
+        if (imageBuilt) {
+            await runCommand("docker", ["rmi", "-f", imageTag], {
+                timeoutMs: 30_000,
+            }).catch(() => {});
+        }
+        throw err;
     } finally {
         fs.rmSync(workspaceDir, { recursive: true, force: true });
     }
 }
 
-export async function controlContainer(containerId: string, action: ContainerAction): Promise<void> {
-    if (!/^[a-zA-Z0-9_.-]+$/.test(containerId)) {
+export async function controlContainer(
+    containerId: string,
+    action: ContainerAction
+): Promise<void> {
+    if (!DOCKER_SAFE_NAME_REGEX.test(containerId)) {
         throw new Error("Invalid container ID");
     }
 
     await runCommand("docker", [action, containerId], { timeoutMs: 20000 });
+}
+
+export async function containerExists(containerId: string): Promise<boolean> {
+    if (!DOCKER_SAFE_NAME_REGEX.test(containerId)) {
+        return false;
+    }
+    try {
+        await runCommand("docker", ["inspect", containerId], { timeoutMs: 5000 });
+        return true;
+    } catch {
+        return false;
+    }
 }
 
 export async function provisionDatabaseContainer(
@@ -159,8 +267,8 @@ export async function provisionDatabaseContainer(
     const volumeName = `olivia-vol-${payload.instanceId}`;
 
     if (
-        !/^[a-zA-Z0-9_.-]+$/.test(containerName) ||
-        !/^[a-zA-Z0-9_.-]+$/.test(volumeName)
+        !DOCKER_SAFE_NAME_REGEX.test(containerName) ||
+        !DOCKER_SAFE_NAME_REGEX.test(volumeName)
     ) {
         throw new Error("Invalid container name or volume name");
     }
@@ -187,10 +295,15 @@ export async function provisionDatabaseContainer(
             args.push("--memory=256m", "--cpus=0.5", "--pids-limit=64");
         }
 
+        if (payload.networkName) {
+            await ensureDockerNetwork(payload.networkName);
+            args.push("--network", payload.networkName);
+        }
+
         if (payload.engine === "POSTGRES") {
             args.push(
                 "-p",
-                `${payload.hostPort}:5432`,
+                `127.0.0.1:${payload.hostPort}:5432`,
                 "-v",
                 `${volumeName}:/var/lib/postgresql/data`,
                 "-e",
@@ -204,7 +317,7 @@ export async function provisionDatabaseContainer(
         } else {
             args.push(
                 "-p",
-                `${payload.hostPort}:27017`,
+                `127.0.0.1:${payload.hostPort}:27017`,
                 "-v",
                 `${volumeName}:/data/db`,
                 "-e",
@@ -230,18 +343,25 @@ export async function provisionDatabaseContainer(
             status: "RUNNING",
         };
     } catch (error) {
+        await runCommand("docker", ["rm", "-f", containerName], {
+            timeoutMs: 15_000,
+        }).catch(() => {});
         await runCommand("docker", ["volume", "rm", "-f", volumeName], {
             timeoutMs: 15_000,
-        }).catch(() => { });
+        }).catch(() => {});
         throw error;
     }
 }
 
 export async function removeDockerVolume(volumeName: string): Promise<void> {
-    if (!/^[a-zA-Z0-9_.-]+$/.test(volumeName) || !volumeName.startsWith("olivia-vol-")) {
+    if (!DOCKER_SAFE_NAME_REGEX.test(volumeName) || !volumeName.startsWith("olivia-vol-")) {
         throw new Error("Invalid volume name");
     }
-    try { await runCommand("docker", ["volume", "rm", "-f", volumeName], { timeoutMs: 30_000 }) } catch (error) {
+    try {
+        await runCommand("docker", ["volume", "rm", "-f", volumeName], {
+            timeoutMs: 30_000,
+        });
+    } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         if (msg.includes("No such volume")) {
             return;
@@ -251,18 +371,25 @@ export async function removeDockerVolume(volumeName: string): Promise<void> {
 }
 
 export async function ensureDockerNetwork(networkName: string): Promise<void> {
-    if (!/^[a-zA-Z0-9_.-]+$/.test(networkName)) {
+    if (!DOCKER_SAFE_NAME_REGEX.test(networkName)) {
         throw new Error("Invalid network name");
     }
     try {
-        await runCommand("docker", ["network", "inspect", networkName], { timeoutMs: 10000 });
+        await runCommand("docker", ["network", "inspect", networkName], {
+            timeoutMs: 10000,
+        });
     } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         if (msg.includes("No such network") || msg.includes("not found")) {
             try {
-                await runCommand("docker", ["network", "create", "--driver", "bridge", networkName], { timeoutMs: 10000 });
+                await runCommand(
+                    "docker",
+                    ["network", "create", "--driver", "bridge", networkName],
+                    { timeoutMs: 10000 }
+                );
             } catch (createError) {
-                const createMsg = createError instanceof Error ? createError.message : String(createError);
+                const createMsg =
+                    createError instanceof Error ? createError.message : String(createError);
                 if (createMsg.includes("already exists")) {
                     return;
                 }
@@ -274,26 +401,57 @@ export async function ensureDockerNetwork(networkName: string): Promise<void> {
     }
 }
 
+export async function removeDockerNetwork(networkName: string): Promise<void> {
+    if (!DOCKER_SAFE_NAME_REGEX.test(networkName) || !networkName.startsWith("olivia-net-")) {
+        throw new Error("Invalid network name");
+    }
+    try {
+        await runCommand("docker", ["network", "rm", networkName], {
+            timeoutMs: 10000,
+        });
+    } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (msg.includes("No such network") || msg.includes("not found")) {
+            return;
+        }
+        throw error;
+    }
+}
 
-export async function attachContainerToNetwork(networkName:string, containerId:string):Promise<void>{
-    if (!/^[a-zA-Z0-9_.-]+$/.test(networkName)) {
+export async function attachContainerToNetwork(
+    networkName: string,
+    containerId: string,
+    alias?: string
+): Promise<void> {
+    if (!DOCKER_SAFE_NAME_REGEX.test(networkName)) {
         throw new Error("Invalid network name");
     }
 
-    if (!/^[a-zA-Z0-9_.-]+$/.test(containerId)) {
+    if (!DOCKER_SAFE_NAME_REGEX.test(containerId)) {
         throw new Error("Invalid containerId");
     }
 
     await ensureDockerNetwork(networkName);
 
-    try{
-        await runCommand("docker", ["network", "connect", networkName, containerId], { timeoutMs: 10000 });
-    }catch(error){
+    const args = ["network", "connect"];
+    if (alias) {
+        if (!DNS_NAME_REGEX.test(alias)) {
+            throw new Error("Invalid network alias");
+        }
+        args.push("--alias", alias);
+    }
+    args.push(networkName, containerId);
+
+    try {
+        await runCommand("docker", args, { timeoutMs: 10000 });
+    } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
-        if (msg.includes("already exists in network") || msg.includes("already attached")) {
+        if (
+            msg.includes("already exists in network") ||
+            msg.includes("already attached")
+        ) {
             return;
         }
         throw error;
     }
-
 }

@@ -25,6 +25,7 @@ async function ProjectDetailContent({
       node: true,
       deployments: { orderBy: { startedAt: "desc" }, take: 20 },
       envVars: { select: { id: true, key: true, createdAt: true } },
+      workspace: { select: { id: true } },
       databaseLinks: {
         include: {
           database: {
@@ -40,9 +41,10 @@ async function ProjectDetailContent({
     ? await getAgentContainerStatus(project.node, project.containerId)
     : { status: "not_deployed" as const, running: false };
 
-  const { node, ...projectData } = project;
+  const { node, workspace, ...projectData } = project;
   const initialProject: ProjectDetails = {
     ...projectData,
+    workspaceId: workspace?.id ?? null,
     node: {
       id: node.id,
       name: node.name,

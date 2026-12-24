@@ -79,8 +79,26 @@ export async function writeNginxVhost(
   const filePath = getVhostPath(safeSlug);
   const content = buildVhostConfig(hostname, targetPort);
 
+  let previousContent: string | null = null;
+  try {
+    previousContent = await fs.readFile(filePath, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw err;
+    }
+  }
+
   await fs.writeFile(filePath, content, "utf8");
-  await reloadNginx();
+  try {
+    await reloadNginx();
+  } catch (err) {
+    if (previousContent !== null) {
+      await fs.writeFile(filePath, previousContent, "utf8").catch(() => {});
+    } else {
+      await fs.unlink(filePath).catch(() => {});
+    }
+    throw err;
+  }
 
   return { hostname, filePath };
 }
@@ -88,13 +106,17 @@ export async function writeNginxVhost(
 export async function removeNginxVhost(slug: string): Promise<void> {
   const filePath = getVhostPath(slug);
 
+  let removed = false;
   try {
     await fs.unlink(filePath);
-    await reloadNginx();
+    removed = true;
   } catch (err) {
-    // Ignore ENOENT if the vhost file was already removed
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
       throw err;
     }
+  }
+
+  if (removed) {
+    await reloadNginx();
   }
 }

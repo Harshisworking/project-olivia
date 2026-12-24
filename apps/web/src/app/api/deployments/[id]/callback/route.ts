@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { z } from "zod";
 import { decryptSecret } from "@/lib/crypto";
 import { db } from "@/lib/db";
@@ -12,6 +13,15 @@ const callbackSchema = z.object({
   finishedAt: z.string().datetime().optional(),
 });
 
+const TERMINAL_STATUSES = new Set(["LIVE", "FAILED"]);
+
+function secretsMatch(provided: string | null, expected: string): boolean {
+  if (!provided) return false;
+  const a = Buffer.from(provided, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 type RouteContext = { params: Promise<{ id: string }> };
 
 export async function POST(request: Request, { params }: RouteContext): Promise<Response> {
@@ -24,8 +34,14 @@ export async function POST(request: Request, { params }: RouteContext): Promise<
     return Response.json({ error: "Deployment not found" }, { status: 404 });
   }
 
-  const expectedSecret = decryptSecret(deployment.project.node.agentSecret);
-  if (request.headers.get("x-agent-secret") !== expectedSecret) {
+  let expectedSecret: string;
+  try {
+    expectedSecret = decryptSecret(deployment.project.node.agentSecret);
+  } catch {
+    return Response.json({ error: "Failed to verify node secret" }, { status: 500 });
+  }
+
+  if (!secretsMatch(request.headers.get("x-agent-secret"), expectedSecret)) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -39,8 +55,18 @@ export async function POST(request: Request, { params }: RouteContext): Promise<
 
   const body = parsed.data;
   const status = body.status === "RUNNING" ? "LIVE" : body.status;
-  const isFinished = status === "LIVE" || status === "FAILED";
-  const finishedAt = body.finishedAt ? new Date(body.finishedAt) : isFinished ? new Date() : undefined;
+
+  // Prevent out-of-order callbacks from regressing a completed deployment
+  if (TERMINAL_STATUSES.has(deployment.status) && !TERMINAL_STATUSES.has(status)) {
+    return Response.json({ ok: true, ignored: true });
+  }
+
+  const isFinished = TERMINAL_STATUSES.has(status);
+  const finishedAt = body.finishedAt
+    ? new Date(body.finishedAt)
+    : isFinished
+      ? new Date()
+      : undefined;
   const errorMsg = body.errorMsg ?? body.error;
 
   await db.$transaction(async (transaction) => {
@@ -48,10 +74,10 @@ export async function POST(request: Request, { params }: RouteContext): Promise<
       where: { id },
       data: {
         status,
-        commitSha: body.commitSha,
-        imageTag: body.imageTag,
-        errorMsg,
-        finishedAt,
+        ...(body.commitSha !== undefined ? { commitSha: body.commitSha } : {}),
+        ...(body.imageTag !== undefined ? { imageTag: body.imageTag } : {}),
+        ...(errorMsg !== undefined ? { errorMsg } : {}),
+        ...(finishedAt !== undefined ? { finishedAt } : {}),
       },
     });
 

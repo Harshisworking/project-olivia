@@ -1,8 +1,6 @@
 import { UserRole } from "@prisma/client";
 import { DeployRequest } from "@olivia/shared";
-import {
-  triggerAgentDeploy,
-} from "@/lib/agent-client";
+import { triggerAgentDeploy } from "@/lib/agent-client";
 import { requireSession } from "@/lib/auth-guard";
 import { decryptSecret } from "@/lib/crypto";
 import { db } from "@/lib/db";
@@ -34,13 +32,21 @@ export async function POST(
     },
     include: {
       node: true,
+      workspace: true,
       envVars: true,
       databaseLinks: {
         include: { database: true },
       },
-      deployments: {
-        where: { status: { in: ["QUEUED", "BUILDING"] } },
-        take: 1,
+      outgoingLinks: {
+        include: {
+          targetProject: {
+            select: {
+              slug: true,
+              dnsName: true,
+              containerPort: true,
+            },
+          },
+        },
       },
     },
   });
@@ -49,24 +55,54 @@ export async function POST(
     return Response.json({ error: "Project not found" }, { status: 404 });
   }
 
-  if (project.deployments.length > 0) {
+  // Decrypt env vars BEFORE creating the Deployment row so a bad secret never leaves a stuck QUEUED row
+  let envVars: Record<string, string>;
+  try {
+    envVars = Object.fromEntries(
+      project.envVars.map(({ key, value }) => [key, decryptSecret(value)]),
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return Response.json(
+      { error: `Failed to decrypt environment variables: ${message}` },
+      { status: 500 },
+    );
+  }
+
+  // Inject inter-service DNS links from Workspace ServiceLinks
+  for (const link of project.outgoingLinks) {
+    const targetDns = link.targetProject.dnsName ?? link.targetProject.slug;
+    envVars[link.envKey] =
+      `${link.protocol}://${targetDns}:${link.targetProject.containerPort}`;
+  }
+
+  // Check active deployment + create atomically to prevent double-click races
+  const deployment = await db.$transaction(async (tx) => {
+    const active = await tx.deployment.findFirst({
+      where: {
+        projectId: project.id,
+        status: { in: ["QUEUED", "BUILDING"] },
+      },
+      select: { id: true },
+    });
+
+    if (active) return null;
+
+    return tx.deployment.create({
+      data: { projectId: project.id, status: "QUEUED" },
+    });
+  });
+
+  if (!deployment) {
     return Response.json(
       { error: "A deployment is already in progress for this project" },
       { status: 409 },
     );
   }
 
-  const deployment = await db.deployment.create({
-    data: { projectId: project.id, status: "QUEUED" },
-  });
-
-  const envVars = Object.fromEntries(
-    project.envVars.map(({ key, value }) => [key, decryptSecret(value)]),
-  );
-
-  let networkName: string;
+  let dbNetworkName: string;
   try {
-    networkName = await attachProjectDatabaseLinks({
+    dbNetworkName = await attachProjectDatabaseLinks({
       node: project.node,
       projectId: project.id,
       databaseLinks: project.databaseLinks,
@@ -84,10 +120,21 @@ export async function POST(
     );
   }
 
+  // Prefer Workspace bridge network if the project belongs to a Workspace
+  const networkName = project.workspace?.networkName ?? dbNetworkName;
+  const networkAlias = project.workspace
+    ? (project.dnsName ?? project.slug)
+    : undefined;
+
   const callbackUrl = getCallbackUrl(deployment.id);
   if (!callbackUrl) {
+    const message = `callbackUrl could not be built for deployment id: ${deployment.id}`;
+    await db.deployment.update({
+      where: { id: deployment.id },
+      data: { status: "FAILED", errorMsg: message, finishedAt: new Date() },
+    });
     return Response.json(
-      { error: `callbackUrl not found on deployment id: ${deployment.id}` },
+      { error: message, deploymentId: deployment.id },
       { status: 500 },
     );
   }
@@ -101,6 +148,7 @@ export async function POST(
     hostPort: project.hostPort,
     envVars,
     networkName,
+    ...(networkAlias ? { networkAlias } : {}),
     mode: "FULL_BUILD",
     callbackUrl,
   };
@@ -113,9 +161,10 @@ export async function POST(
       where: { id: deployment.id },
       data: { status: "FAILED", errorMsg: message, finishedAt: new Date() },
     });
+    const isConflict = message.includes("HTTP 409");
     return Response.json(
-      { error: "Could not trigger agent deployment", deploymentId: deployment.id },
-      { status: 502 },
+      { error: message, deploymentId: deployment.id },
+      { status: isConflict ? 409 : 502 },
     );
   }
 

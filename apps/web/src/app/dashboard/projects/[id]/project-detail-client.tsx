@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { formatDate, formatDateTime } from "@/lib/date-format";
+import { ServiceLinksPanel } from "@/components/projects/ServiceLinksPanel";
 
 type Deployment = {
   id: string;
@@ -48,6 +49,7 @@ export type ProjectDetails = {
   deployments: Deployment[];
   envVars: Array<{ id: string; key: string; createdAt: string }>;
   databaseLinks: LinkedDatabase[];
+  workspaceId: string | null;
 };
 
 type LogStream = "build" | "runtime";
@@ -160,6 +162,12 @@ export default function ProjectDetailClient({
   const [pendingAction, setPendingAction] = useState<"start" | "stop" | "restart" | null>(null);
   const [actionPending, setActionPending] = useState("");
   const [actionError, setActionError] = useState("");
+  const [editingConfiguration, setEditingConfiguration] = useState(false);
+  const [configRepoUrl, setConfigRepoUrl] = useState("");
+  const [configBranch, setConfigBranch] = useState("");
+  const [savingConfiguration, setSavingConfiguration] = useState(false);
+  const [configurationError, setConfigurationError] = useState("");
+  const [configurationSaved, setConfigurationSaved] = useState(false);
   const [editingDatabaseLinks, setEditingDatabaseLinks] = useState(false);
   const [databaseOptions, setDatabaseOptions] = useState<DatabaseOption[]>([]);
   const [databaseLinkRows, setDatabaseLinkRows] = useState<DatabaseLinkRow[]>([]);
@@ -307,6 +315,50 @@ export default function ProjectDetailClient({
       } else {
         setActionPending("");
       }
+    }
+  }
+
+  function editProjectConfiguration() {
+    if (!project) return;
+    setConfigRepoUrl(project.repoUrl);
+    setConfigBranch(project.branch);
+    setConfigurationError("");
+    setConfigurationSaved(false);
+    setEditingConfiguration(true);
+  }
+
+  async function saveProjectConfiguration(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSavingConfiguration(true);
+    setConfigurationError("");
+    setConfigurationSaved(false);
+    const repoUrl = configRepoUrl.trim();
+    const branch = configBranch.trim();
+    const updates = {
+      ...(repoUrl ? { repoUrl } : {}),
+      ...(branch ? { branch } : {}),
+    };
+    if (Object.keys(updates).length === 0) {
+      setConfigurationError("Enter a repository URL or branch.");
+      setSavingConfiguration(false);
+      return;
+    }
+
+    try {
+      const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(updates),
+      });
+      const result = await response.json().catch(() => null) as { error?: string } | null;
+      if (!response.ok) throw new Error(result?.error ?? "Could not update project configuration.");
+      setEditingConfiguration(false);
+      setConfigurationSaved(true);
+      await loadProject();
+    } catch (saveError) {
+      setConfigurationError(saveError instanceof Error ? saveError.message : "Could not update project configuration.");
+    } finally {
+      setSavingConfiguration(false);
     }
   }
 
@@ -602,14 +654,45 @@ export default function ProjectDetailClient({
         </section>
 
         <section className="rounded-2xl border border-zinc-800 bg-zinc-900/45 p-5">
-          <h2 className="text-sm font-semibold">Project configuration</h2>
-          <dl className="mt-4 space-y-3 text-xs">
-            <div className="flex justify-between gap-3"><dt className="text-zinc-500">Repository</dt><dd className="max-w-[65%] truncate text-right text-zinc-300" title={project.repoUrl}>{project.repoUrl.replace(/^https?:\/\/(www\.)?/, "")}</dd></div>
-            <div className="flex justify-between gap-3"><dt className="text-zinc-500">Branch</dt><dd className="font-mono text-zinc-300">{project.branch}</dd></div>
-            <div className="flex justify-between gap-3"><dt className="text-zinc-500">Server node</dt><dd className="text-right text-zinc-300">{project.node.name}</dd></div>
-            <div className="flex justify-between gap-3"><dt className="text-zinc-500">Ports</dt><dd className="font-mono text-zinc-300">{project.hostPort} → {project.containerPort}</dd></div>
-            <div className="flex justify-between gap-3"><dt className="text-zinc-500">Container</dt><dd className="font-mono text-zinc-300">{project.containerId?.slice(0, 12) ?? "Not running"}</dd></div>
-          </dl>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold">Project configuration</h2>
+            {!editingConfiguration && (
+              <button type="button" onClick={editProjectConfiguration} className="text-xs text-emerald-300 hover:text-emerald-200">
+                Edit
+              </button>
+            )}
+          </div>
+          {editingConfiguration ? (
+            <form onSubmit={saveProjectConfiguration} className="mt-4">
+              <dl className="space-y-3 text-xs">
+                <div className="grid gap-2 sm:grid-cols-[100px_minmax(0,1fr)] sm:items-center">
+                  <dt className="text-zinc-500">Repository</dt>
+                  <dd><input aria-label="Repository URL" type="url" value={configRepoUrl} onChange={(event) => setConfigRepoUrl(event.target.value)} className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-emerald-400" /></dd>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-[100px_minmax(0,1fr)] sm:items-center">
+                  <dt className="text-zinc-500">Branch</dt>
+                  <dd><input aria-label="Branch" value={configBranch} onChange={(event) => setConfigBranch(event.target.value)} className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-emerald-400" /></dd>
+                </div>
+                <div className="flex justify-between gap-3"><dt className="text-zinc-500">Server node</dt><dd className="text-right text-zinc-300">{project.node.name}</dd></div>
+                <div className="flex justify-between gap-3"><dt className="text-zinc-500">Ports</dt><dd className="font-mono text-zinc-300">{project.hostPort} → {project.containerPort}</dd></div>
+                <div className="flex justify-between gap-3"><dt className="text-zinc-500">Container</dt><dd className="font-mono text-zinc-300">{project.containerId?.slice(0, 12) ?? "Not running"}</dd></div>
+              </dl>
+              {configurationError && <p role="alert" className="mt-3 text-xs text-rose-300">{configurationError}</p>}
+              <div className="mt-4 flex justify-end gap-2">
+                <button type="button" disabled={savingConfiguration} onClick={() => { setEditingConfiguration(false); setConfigurationError(""); }} className="rounded-lg border border-zinc-700 px-3 py-2 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-50">Cancel</button>
+                <button type="submit" disabled={savingConfiguration} className="rounded-lg bg-emerald-400 px-3 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-300 disabled:opacity-50">{savingConfiguration ? "Saving..." : "Save"}</button>
+              </div>
+            </form>
+          ) : (
+            <dl className="mt-4 space-y-3 text-xs">
+              <div className="flex justify-between gap-3"><dt className="text-zinc-500">Repository</dt><dd className="max-w-[65%] truncate text-right text-zinc-300" title={project.repoUrl}>{project.repoUrl.replace(/^https?:\/\/(www\.)?/, "")}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-zinc-500">Branch</dt><dd className="font-mono text-zinc-300">{project.branch}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-zinc-500">Server node</dt><dd className="text-right text-zinc-300">{project.node.name}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-zinc-500">Ports</dt><dd className="font-mono text-zinc-300">{project.hostPort} → {project.containerPort}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-zinc-500">Container</dt><dd className="font-mono text-zinc-300">{project.containerId?.slice(0, 12) ?? "Not running"}</dd></div>
+            </dl>
+          )}
+          {configurationSaved && <p className="mt-3 text-[11px] text-zinc-500">Changes take effect on the next redeploy.</p>}
           <div className="mt-6 border-t border-zinc-800 pt-4">
             <div className="flex items-center justify-between gap-3">
               <h3 className="text-xs font-semibold text-zinc-300">Environment variable keys</h3>
@@ -798,6 +881,11 @@ export default function ProjectDetailClient({
           </div>
         </section>
       </div>
+
+      <ServiceLinksPanel
+        projectId={project.id}
+        workspaceId={project.workspaceId}
+      />
 
       <section className="mt-6 overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/45">
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">

@@ -9,6 +9,6 @@ export function buildNodejsDockerfile(installCmd: string, hasBuildScript: boolea
     "ENV NODE_ENV=production",
     "ENV PORT=3000",
     "EXPOSE 3000",
-    'CMD ["npm", "start"]',
+    'CMD sh -c "if [ -d prisma/migrations ] && [ -n \\"$(ls -A prisma/migrations 2>/dev/null)\\" ]; then ./node_modules/.bin/prisma migrate deploy; elif [ -f prisma/schema.prisma ]; then ./node_modules/.bin/prisma db push --skip-generate; fi && exec npm start"',
   ].join("\n");
 }

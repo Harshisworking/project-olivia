@@ -8,7 +8,11 @@ export async function agentInfo(): Promise<NodeHealthResponse> {
   const cpuCount = os.cpus().length;
   const totalRamMb = Math.round(os.totalmem() / (1024 * 1024));
   const freeRamMb = Math.round(os.freemem() / (1024 * 1024));
-  const cpuPercent = os.loadavg()[0];
+  const load = os.loadavg()[0] ?? 0;
+  const cpuPercent =
+    process.platform === "win32" || cpuCount === 0
+      ? 0
+      : Math.min(100, Math.round((load / cpuCount) * 100));
 
   const [freeDiskGb, dockerState, nginxRunning] = await Promise.all([
     getFreeDiskGb(),
@@ -16,9 +20,8 @@ export async function agentInfo(): Promise<NodeHealthResponse> {
     checkNginxRunning(),
   ]);
 
-  const status: "ONLINE" | "DEGRADED" = dockerState.dockerRunning
-    ? "ONLINE"
-    : "DEGRADED";
+  const status: "ONLINE" | "DEGRADED" =
+    dockerState.dockerRunning && nginxRunning ? "ONLINE" : "DEGRADED";
 
   return {
     status,
@@ -51,7 +54,7 @@ async function getDockerState(): Promise<{
     await runCommand("docker", ["info"], { timeoutMs: 2000 });
     const res = await runCommand(
       "docker",
-      ["ps", "--filter", "name=olivia-app-", "--format", "{{.ID}}"],
+      ["ps", "--filter", "name=^/olivia-app-", "--format", "{{.ID}}"],
       { timeoutMs: 2000 }
     );
     const trimmed = res.stdout.trim();

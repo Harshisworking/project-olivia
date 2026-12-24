@@ -17,8 +17,18 @@ const createProjectSchema = z.object({
   subdomain: z.string().min(1),
   containerPort: z.number().int().min(1).max(65535).optional().default(3000),
   nodeId: z.string().min(1),
+  workspaceId: z.string().min(1).optional(),
+  dnsName: z.string().trim().min(1).max(63).regex(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/).optional(),
   envVars: z.record(z.string(), z.string()).optional().default({}),
   databaseLinks: ProjectDatabaseLinksSchema.optional().default([]),
+}).superRefine((input, context) => {
+  if (Boolean(input.workspaceId) !== Boolean(input.dnsName)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["workspaceId"],
+      message: "Workspace projects require an internal DNS name.",
+    });
+  }
 });
 
 function createProjectSlug(name: string): string {
@@ -103,6 +113,19 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: "Node not found" }, { status: 404 });
   }
 
+  const workspace = input.workspaceId
+    ? await db.workspace.findFirst({
+        where: { id: input.workspaceId, userId: session.user.id },
+        select: { id: true, nodeId: true, networkName: true },
+      })
+    : null;
+  if (input.workspaceId && !workspace) {
+    return Response.json({ error: "Workspace not found" }, { status: 404 });
+  }
+  if (workspace && workspace.nodeId !== input.nodeId) {
+    return Response.json({ error: "Project and workspace must use the same server node." }, { status: 400 });
+  }
+
   const linksAreValid = await validateDatabaseLinks({
     databaseLinks: input.databaseLinks,
     nodeId: input.nodeId,
@@ -154,6 +177,10 @@ export async function POST(request: Request): Promise<Response> {
     branch: created.project.branch,
     hostPort: created.project.hostPort,
     envVars,
+    ...(workspace ? {
+      networkName: workspace.networkName,
+      networkAlias: created.project.dnsName ?? undefined,
+    } : {}),
     mode: "FULL_BUILD",
     callbackUrl,
   };
@@ -227,6 +254,8 @@ async function createProjectAndDeployment({
         containerPort: input.containerPort,
         nodeId: input.nodeId,
         userId,
+        ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+        ...(input.dnsName ? { dnsName: input.dnsName } : {}),
         ...(encryptedEnvVars.length > 0 ? { envVars: { create: encryptedEnvVars } } : {}),
       },
     });

@@ -8,6 +8,7 @@ import { SignOutButton } from "@/app/dashboard/components/sign-out-button";
 
 const navItems = [
   { href: "/dashboard", label: "Projects" },
+  { href: "/workspaces", label: "Workspaces" },
   { href: "/dashboard/nodes", label: "Server Nodes" },
   { href: "/databases", label: "Databases" },
 ];

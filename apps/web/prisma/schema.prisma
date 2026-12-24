@@ -41,6 +41,7 @@ model User {
   isApproved   Boolean            @default(true)
   expiresAt    DateTime?
   nodes        ServerNode[]
+  workspaces   Workspace[]
   projects     Project[]
   databases    DatabaseInstance[]
   createdAt    DateTime           @default(now())
@@ -59,6 +60,7 @@ model ServerNode {
   lastSeenAt  DateTime?
   userId      String
   user        User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspaces  Workspace[]
   projects    Project[]
   databases   DatabaseInstance[]
   createdAt   DateTime           @default(now())
@@ -67,10 +69,31 @@ model ServerNode {
   @@index([userId])
 }
 
+model Workspace {
+  id          String             @id @default(cuid())
+  name        String
+  slug        String             @unique
+  networkName String             @unique
+  description String?
+  userId      String
+  user        User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  nodeId      String
+  node        ServerNode         @relation(fields: [nodeId], references: [id], onDelete: Restrict)
+  projects    Project[]
+  databases   DatabaseInstance[]
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@index([userId])
+  @@index([nodeId])
+}
+
 model Project {
   id            String            @id @default(cuid())
   name          String
   slug          String            @unique
+  dnsName       String?
+  isPublic      Boolean           @default(true)
   repoUrl       String
   branch        String            @default("main")
   subpath       String?
@@ -82,15 +105,37 @@ model Project {
   user          User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   nodeId        String
   node          ServerNode        @relation(fields: [nodeId], references: [id], onDelete: Restrict)
+  workspaceId   String?
+  workspace     Workspace?        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   envVars       EnvVar[]
   deployments   Deployment[]
   databaseLinks ProjectDatabase[]
+  outgoingLinks ServiceLink[]     @relation("OutgoingLinks")
+  incomingLinks ServiceLink[]     @relation("IncomingLinks")
   createdAt     DateTime          @default(now())
   updatedAt     DateTime          @updatedAt
 
   @@unique([nodeId, hostPort])
+  @@unique([workspaceId, dnsName])
   @@index([userId])
   @@index([nodeId])
+  @@index([workspaceId])
+}
+
+model ServiceLink {
+  id              String   @id @default(cuid())
+  sourceProjectId String
+  targetProjectId String
+  envKey          String
+  protocol        String   @default("http")
+  sourceProject   Project  @relation("OutgoingLinks", fields: [sourceProjectId], references: [id], onDelete: Cascade)
+  targetProject   Project  @relation("IncomingLinks", fields: [targetProjectId], references: [id], onDelete: Cascade)
+  createdAt       DateTime @default(now())
+
+  @@unique([sourceProjectId, envKey])
+  @@unique([sourceProjectId, targetProjectId, envKey])
+  @@index([sourceProjectId])
+  @@index([targetProjectId])
 }
 
 model EnvVar {
@@ -134,12 +179,15 @@ model DatabaseInstance {
   user              User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   nodeId            String
   node              ServerNode        @relation(fields: [nodeId], references: [id], onDelete: Restrict)
+  workspaceId       String?
+  workspace         Workspace?        @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
   projectLinks      ProjectDatabase[]
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
 
   @@unique([nodeId, hostPort])
   @@index([userId])
+  @@index([workspaceId])
 }
 
 model ProjectDatabase {

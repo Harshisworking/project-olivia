@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useSearchParams } from "next/navigation";
 import type { FormattedDatabaseInstance } from "@/lib/database-uri";
 
 type DatabaseInstance = FormattedDatabaseInstance;
@@ -330,19 +331,25 @@ function DatabaseCard({
 
 function CreateDatabaseModal({
   nodes,
+  workspaceId,
+  initialNodeId,
   onClose,
   onCreated,
 }: {
   nodes: ServerNode[];
+  workspaceId: string;
+  initialNodeId: string;
   onClose: () => void;
   onCreated: () => Promise<void>;
 }) {
   const [name, setName] = useState("");
   const [dbName, setDbName] = useState("");
-  const [nodeId, setNodeId] = useState(() =>
-    nodes.find((node) => node.status === "ONLINE")?.id ??
-    nodes.find((node) => node.status !== "OFFLINE")?.id ??
-    ""
+  const [nodeId, setNodeId] = useState(
+    () =>
+      initialNodeId ||
+      nodes.find((node) => node.status === "ONLINE")?.id ||
+      nodes.find((node) => node.status !== "OFFLINE")?.id ||
+      "",
   );
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState("");
@@ -363,6 +370,7 @@ function CreateDatabaseModal({
           name,
           engine: "POSTGRES",
           nodeId: selectedNodeId,
+          ...(workspaceId ? { workspaceId } : {}),
           ...(dbName.trim() ? { dbName: dbName.trim() } : {}),
         }),
       });
@@ -394,6 +402,11 @@ function CreateDatabaseModal({
         </div>
         <form onSubmit={createDatabase} className="space-y-5 p-5 sm:p-7">
           {formError && <p role="alert" className="rounded-lg border border-rose-400/20 bg-rose-400/5 px-3 py-2 text-sm text-rose-200">{formError}</p>}
+          {workspaceId && (
+            <p className="rounded-lg border border-cyan-300/15 bg-cyan-300/5 px-3 py-2 text-xs text-cyan-200">
+              Creating for workspace <span className="font-mono">{workspaceId}</span>
+            </p>
+          )}
 
           <fieldset>
             <legend className="text-xs font-medium text-zinc-300">Database engine</legend>
@@ -442,7 +455,7 @@ function CreateDatabaseModal({
               value={selectedNodeId}
               onChange={(event) => setNodeId(event.target.value)}
               className={fieldClass}
-              disabled={submitting || availableNodes.length === 0}
+              disabled={submitting || availableNodes.length === 0 || Boolean(initialNodeId)}
             >
               <option value="">Select a node</option>
               {availableNodes.map((node) => (
@@ -477,8 +490,11 @@ function CreateDatabaseModal({
 }
 
 export default function DatabasesDashboardClient() {
+  const searchParams = useSearchParams();
+  const workspaceId = searchParams.get("workspaceId") ?? "";
   const [databases, setDatabases] = useState<DatabaseInstance[]>([]);
   const [nodes, setNodes] = useState<ServerNode[]>([]);
+  const [workspaceNodeId, setWorkspaceNodeId] = useState("");
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
@@ -486,9 +502,12 @@ export default function DatabasesDashboardClient() {
   const loadData = useCallback(async () => {
     setPageError("");
     try {
-      const [databasesResponse, nodesResponse] = await Promise.all([
+      const [databasesResponse, nodesResponse, workspaceResponse] = await Promise.all([
         fetch("/api/databases", { cache: "no-store" }),
         fetch("/api/nodes", { cache: "no-store" }),
+        workspaceId
+          ? fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}`, { cache: "no-store" })
+          : Promise.resolve(null),
       ]);
       if (!databasesResponse.ok) {
         throw new Error(await getResponseError(databasesResponse, "Could not load managed databases"));
@@ -500,6 +519,14 @@ export default function DatabasesDashboardClient() {
         databasesResponse.json() as Promise<{ databases: DatabaseInstance[] }>,
         nodesResponse.json() as Promise<ServerNode[]>,
       ]);
+      if (workspaceResponse) {
+        if (workspaceResponse.ok) {
+          const workspaceResult = await workspaceResponse.json() as { workspace?: { node: ServerNode } };
+          setWorkspaceNodeId(workspaceResult.workspace?.node.id ?? "");
+        } else {
+          setWorkspaceNodeId("");
+        }
+      }
       const sortedNodes = orderedNodes(nodeResult);
       setDatabases(databaseResult.databases);
       setNodes(sortedNodes);
@@ -508,7 +535,7 @@ export default function DatabasesDashboardClient() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [workspaceId]);
 
   useEffect(() => {
     const initialLoad = window.setTimeout(() => void loadData(), 0);
@@ -583,6 +610,8 @@ export default function DatabasesDashboardClient() {
       {modalOpen && (
         <CreateDatabaseModal
           nodes={nodes}
+          workspaceId={workspaceId}
+          initialNodeId={workspaceNodeId}
           onClose={() => setModalOpen(false)}
           onCreated={loadData}
         />

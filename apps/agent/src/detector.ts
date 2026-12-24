@@ -34,7 +34,11 @@ function readPackageJson(repoDir: string): PackageJson | null {
 }
 
 
-export function detectAndPrepareDockerfile(repoDir: string): DetectionResult {
+export function detectAndPrepareDockerfile(
+  repoDir: string,
+  envKeys: string[] = []
+): DetectionResult 
+ {
   const dockerfilePath = path.join(repoDir, "Dockerfile");
 
   if (fs.existsSync(dockerfilePath)) {
@@ -54,7 +58,7 @@ export function detectAndPrepareDockerfile(repoDir: string): DetectionResult {
     
     // Next.js check
     if (pkg.dependencies?.next || pkg.devDependencies?.next) {
-      fs.writeFileSync(dockerfilePath, buildNextjsDockerfile(installCmd), "utf-8");
+      fs.writeFileSync(dockerfilePath, buildNextjsDockerfile(installCmd,envKeys), "utf-8");
 
       return {
         runtime: "nextjs",
@@ -62,7 +66,7 @@ export function detectAndPrepareDockerfile(repoDir: string): DetectionResult {
         generatedDockerfile: true,
       };
     }else if (pkg.dependencies?.vite || pkg.devDependencies?.vite) {
-      fs.writeFileSync(dockerfilePath, buildStaticDockerfile(true, installCmd), "utf-8");
+      fs.writeFileSync(dockerfilePath, buildStaticDockerfile(true, installCmd,envKeys), "utf-8");
 
       return {
         runtime: "static-vite",

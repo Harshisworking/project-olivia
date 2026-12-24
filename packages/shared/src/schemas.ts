@@ -1,6 +1,7 @@
 ﻿import { z } from "zod";
 
 const dockerSafeNameRegex = /^[a-zA-Z0-9_.-]+$/;
+const dnsNameRegex = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 const envKeyRegex = /^[A-Z_][A-Z0-9_]*$/;
 
 // 1. Enums
@@ -34,6 +35,21 @@ export const DetectedRuntimeEnum = z.enum([
 ]);
 export type DetectedRuntime = z.infer<typeof DetectedRuntimeEnum>;
 
+export const ServiceLinkProtocolEnum = z.enum(["http", "ws"]);
+export type ServiceLinkProtocol = z.infer<typeof ServiceLinkProtocolEnum>;
+
+// Reusable DNS / slug schema (Docker DNS label safe)
+export const DnsNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(63)
+  .regex(
+    dnsNameRegex,
+    "Must contain only lowercase letters, numbers, and hyphens, and cannot start or end with a hyphen"
+  );
+export type DnsName = z.infer<typeof DnsNameSchema>;
+
 // 2. Node Telemetry (GET /health on Host Agent)
 export const NodeHealthResponseSchema = z.object({
   status: z.enum(["ONLINE", "DEGRADED"]),
@@ -65,6 +81,7 @@ export const DeployRequestSchema = z.object({
     .min(1)
     .regex(dockerSafeNameRegex, "Invalid Docker network name")
     .optional(),
+  networkAlias: DnsNameSchema.optional(),
   mode: z.enum(["FULL_BUILD", "ENV_RESTART"]),
   existingImageTag: z.string().optional(),
   callbackUrl: z.string().url(),
@@ -128,6 +145,7 @@ export const CreateDatabaseRequestSchema = z.object({
     .regex(/^[a-z0-9-]+$/, "Name must contain only lowercase letters, numbers, and hyphens"),
   engine: DatabaseEngineEnum,
   nodeId: z.string().min(1),
+  workspaceId: z.string().min(1).optional(),
   dbName: z
     .string()
     .trim()
@@ -162,6 +180,11 @@ export const ProvisionDatabaseAgentPayloadSchema = z.object({
     .regex(/^[a-zA-Z0-9_]+$/),
   password: z.string().min(16).max(128),
   isDemo: z.boolean().default(false),
+  networkName: z
+    .string()
+    .min(1)
+    .regex(dockerSafeNameRegex, "Invalid Docker network name")
+    .optional(),
 });
 export type ProvisionDatabaseAgentPayload = z.infer<
   typeof ProvisionDatabaseAgentPayloadSchema
@@ -213,5 +236,89 @@ export const NetworkAttachPayloadSchema = z.object({
     .string()
     .min(1)
     .regex(dockerSafeNameRegex, "Invalid Docker container ID or name"),
+  alias: DnsNameSchema.optional(),
 });
 export type NetworkAttachPayload = z.infer<typeof NetworkAttachPayloadSchema>;
+
+// 9. Workspaces (v2 Multi-Service Network Groups)
+export const CreateWorkspaceSchema = z.object({
+  name: z.string().trim().min(2).max(50),
+  nodeId: z.string().min(1),
+  description: z.string().trim().max(200).optional(),
+});
+export type CreateWorkspace = z.infer<typeof CreateWorkspaceSchema>;
+
+export const UpdateWorkspaceSchema = z.object({
+  name: z.string().trim().min(2).max(50).optional(),
+  description: z.string().trim().max(200).nullable().optional(),
+});
+export type UpdateWorkspace = z.infer<typeof UpdateWorkspaceSchema>;
+
+// 10. Inter-Service DNS Links (Project -> Project inside same Workspace)
+const RESERVED_ENV_KEYS = new Set(["PATH", "HOME", "SHELL", "USER", "PWD", "NODE_ENV"]);
+
+const serviceLinkEnvKeySchema = z
+  .string()
+  .trim()
+  .regex(
+    envKeyRegex,
+    "Environment variable key must be uppercase letters, numbers, or underscores and cannot start with a number"
+  )
+  .refine((key) => !RESERVED_ENV_KEYS.has(key), {
+    message: "Cannot overwrite a reserved runtime environment variable",
+  });
+
+export const CreateServiceLinkSchema = z.object({
+  targetProjectId: z.string().min(1),
+  envKey: serviceLinkEnvKeySchema,
+  protocol: ServiceLinkProtocolEnum.default("http"),
+});
+export type CreateServiceLink = z.infer<typeof CreateServiceLinkSchema>;
+
+export const UpdateServiceLinkSchema = z
+  .object({
+    envKey: serviceLinkEnvKeySchema.optional(),
+    protocol: ServiceLinkProtocolEnum.optional(),
+  })
+  .refine((input) => input.envKey !== undefined || input.protocol !== undefined, {
+    message: "At least one of envKey or protocol must be provided",
+  });
+export type UpdateServiceLink = z.infer<typeof UpdateServiceLinkSchema>;
+
+export const ServiceLinkResponseSchema = z.object({
+  id: z.string(),
+  sourceProjectId: z.string(),
+  targetProjectId: z.string(),
+  envKey: z.string(),
+  protocol: ServiceLinkProtocolEnum,
+  resolvedUrl: z.string(),
+});
+export type ServiceLinkResponse = z.infer<typeof ServiceLinkResponseSchema>;
+
+// In @olivia/shared
+export const ProjectConfigFields = {
+  repoUrl: z
+    .string()
+    .trim()
+    .url("Repository URL must be a valid URL")
+    .refine(
+      (url) => url.startsWith("https://") || url.startsWith("http://"),
+      { message: "Repository URL must use http or https" },
+    )
+    .optional(),
+  branch: z
+    .string()
+    .trim()
+    .min(1, "Branch cannot be empty")
+    .max(100)
+    .regex(/^[a-zA-Z0-9._/-]+$/, "Invalid branch name")
+    .optional(),
+};
+
+export const UpdateProjectConfigSchema = z
+  .object(ProjectConfigFields)
+  .refine((data) => data.repoUrl !== undefined || data.branch !== undefined, {
+    message: "Provide at least repoUrl or branch to update",
+  });
+
+

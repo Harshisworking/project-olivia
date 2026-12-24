@@ -10,6 +10,7 @@ import { db } from "@/lib/db";
 import { requireSession } from "@/lib/auth-guard";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { formatDatabaseInstance } from "@/lib/database-uri";
+import { attachContainerToNetworkOnNode } from "@/lib/agent-client";
 
 const DB_PORT_MIN = 20001;
 const DB_PORT_MAX = 30000;
@@ -127,7 +128,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const { name, engine, nodeId, dbName: requestedDbName } = parsed.data;
+    const { name, engine, nodeId, workspaceId, dbName: requestedDbName } = parsed.data;
 
     const node = await db.serverNode.findFirst({
       where:{id:nodeId}
@@ -137,6 +138,22 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: "Server node not found" },
         { status: 404 }
+      );
+    }
+
+    const workspace = workspaceId
+      ? await db.workspace.findFirst({
+          where: { id: workspaceId, userId: session.user.id },
+          select: { id: true, nodeId: true, networkName: true },
+        })
+      : null;
+    if (workspaceId && !workspace) {
+      return NextResponse.json({ error: "Workspace not found" }, { status: 404 });
+    }
+    if (workspace && workspace.nodeId !== node.id) {
+      return NextResponse.json(
+        { error: "Database and workspace must use the same server node" },
+        { status: 400 }
       );
     }
 
@@ -165,6 +182,7 @@ export async function POST(request: Request) {
         volumeName: "pending",
         userId: session.user.id,
         nodeId: node.id,
+        ...(workspace ? { workspaceId: workspace.id } : {}),
       },
     });
 
@@ -248,6 +266,13 @@ export async function POST(request: Request) {
         },
       },
     });
+
+    if (workspace && updated.containerId) {
+      await attachContainerToNetworkOnNode(node, {
+        networkName: workspace.networkName,
+        containerId: updated.containerId,
+      });
+    }
 
     return NextResponse.json(
       {

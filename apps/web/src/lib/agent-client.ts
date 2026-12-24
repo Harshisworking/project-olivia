@@ -35,6 +35,20 @@ function agentHeaders(node: AgentNode): HeadersInit {
   return { "x-agent-secret": decryptSecret(node.agentSecret) };
 }
 
+async function readAgentError(response: Response): Promise<string> {
+  const text = await response.text().catch(() => "");
+  if (!text) return "";
+  try {
+    const json = JSON.parse(text) as { error?: unknown };
+    if (typeof json.error === "string" && json.error) {
+      return json.error;
+    }
+  } catch {
+    // fall back to raw text
+  }
+  return text;
+}
+
 export async function getAgentContainerStatus(
   node: AgentNode,
   containerId: string,
@@ -70,14 +84,15 @@ export async function checkNodeHealth(node: AgentNode): Promise<NodeHealthRespon
   try {
     const response = await fetch(`${agentUrl(node)}/health`, {
       method: "GET",
-      headers: agentHeaders(node),
       signal: AbortSignal.timeout(3000),
     });
 
-    const parsedResponse = await response.json();
-    NodeHealthResponseSchema.safeParse(parsedResponse);
+    if (!response.ok) {
+      return null;
+    }
 
-    return parsedResponse;
+    const result = NodeHealthResponseSchema.safeParse(await response.json());
+    return result.success ? result.data : null;
   } catch {
     return null;
   }
@@ -94,10 +109,14 @@ export async function triggerAgentDeploy(
       "content-type": "application/json",
     },
     body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(10_000),
   });
 
   if (!response.ok) {
-    throw new Error(`Agent deploy request failed with HTTP ${response.status}`);
+    const detail = await readAgentError(response);
+    throw new Error(
+      `Agent deploy request failed with HTTP ${response.status}${detail ? `: ${detail}` : ""}`,
+    );
   }
 
   return DeployAcceptedResponseSchema.parse(await response.json());
@@ -114,19 +133,15 @@ export async function attachContainerToNetworkOnNode(
       "content-type": "application/json",
     },
     body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(10_000),
   });
 
   if (!response.ok) {
-    const text = await response.text().catch(() => "");
-    throw new Error(`Agent /networks/attach returned HTTP ${response.status}: ${text}`);
+    const detail = await readAgentError(response);
+    throw new Error(
+      `Agent /networks/attach returned HTTP ${response.status}${detail ? `: ${detail}` : ""}`,
+    );
   }
-}
-
-function getEndPoint(action: "stop" | "restart" | "delete" | "start"): string {
-  if (action === "delete" || action === "start") {
-    return "";
-  }
-  return `/${action}`;
 }
 
 export async function controlAgentContainer(
@@ -136,12 +151,11 @@ export async function controlAgentContainer(
   subdomain?: string,
 ): Promise<void> {
   const method = action === "delete" ? "DELETE" : "POST";
-  const endpointAction = getEndPoint(action);
   const query =
     action === "delete" && subdomain ? `?subdomain=${encodeURIComponent(subdomain)}` : "";
 
   const response = await fetch(
-    `${agentUrl(node)}/containers/${encodeURIComponent(containerId)}${endpointAction}${query}`,
+    `${agentUrl(node)}/containers/${encodeURIComponent(containerId)}${query}`,
     {
       method,
       headers:
@@ -152,10 +166,14 @@ export async function controlAgentContainer(
               "content-type": "application/json",
             },
       ...(action !== "delete" ? { body: JSON.stringify({ action }) } : {}),
+      signal: AbortSignal.timeout(25_000),
     },
   );
 
   if (!response.ok) {
-    throw new Error(`Agent container ${action} failed with HTTP ${response.status}`);
+    const detail = await readAgentError(response);
+    throw new Error(
+      `Agent container ${action} failed with HTTP ${response.status}${detail ? `: ${detail}` : ""}`,
+    );
   }
 }

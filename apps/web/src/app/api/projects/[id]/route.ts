@@ -1,5 +1,8 @@
 import { UserRole } from "@prisma/client";
-import { ProjectDatabaseLinksSchema } from "@olivia/shared";
+import {
+  ProjectConfigFields,
+  ProjectDatabaseLinksSchema,
+} from "@olivia/shared";
 import { z } from "zod";
 import { controlAgentContainer } from "@/lib/agent-client";
 import { requireSession } from "@/lib/auth-guard";
@@ -9,23 +12,29 @@ import { db } from "@/lib/db";
 type RouteContext = { params: Promise<{ id: string }> };
 
 const updateProjectSchema = z.object({
+  ...ProjectConfigFields,
   databaseLinks: ProjectDatabaseLinksSchema.optional(),
-  envVars: z.array(z.object({
-    key: z.string().trim().toUpperCase().regex(/^[A-Z_][A-Z0-9_]*$/),
-    value: z.string().optional(),
-  })).superRefine((envVars, context) => {
-    const keys = new Set<string>();
-    for (const [index, envVar] of envVars.entries()) {
-      if (keys.has(envVar.key)) {
-        context.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: [index, "key"],
-          message: "Environment variable keys must be unique",
-        });
+  envVars: z
+    .array(
+      z.object({
+        key: z.string().trim().toUpperCase().regex(/^[A-Z_][A-Z0-9_]*$/),
+        value: z.string().optional(),
+      }),
+    )
+    .superRefine((envVars, context) => {
+      const keys = new Set<string>();
+      for (const [index, envVar] of envVars.entries()) {
+        if (keys.has(envVar.key)) {
+          context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [index, "key"],
+            message: "Environment variable keys must be unique",
+          });
+        }
+        keys.add(envVar.key);
       }
-      keys.add(envVar.key);
-    }
-  }).optional(),
+    })
+    .optional(),
 });
 
 export async function GET(
@@ -95,7 +104,18 @@ export async function PATCH(
     return Response.json({ error: "Project not found" }, { status: 404 });
   }
 
-  const { databaseLinks, envVars } = parsed.data;
+  const { repoUrl, branch, databaseLinks, envVars } = parsed.data;
+
+  if (repoUrl !== undefined || branch !== undefined) {
+    await db.project.update({
+      where: { id: project.id },
+      data: {
+        ...(repoUrl !== undefined ? { repoUrl } : {}),
+        ...(branch !== undefined ? { branch } : {}),
+      },
+    });
+  }
+
   if (databaseLinks !== undefined) {
     const databases = databaseLinks.length === 0
       ? []

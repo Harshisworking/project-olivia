@@ -1,11 +1,20 @@
-export function buildStaticDockerfile(isVite: boolean, installCmd: string): string {
+export function buildStaticDockerfile(
+  isVite: boolean,
+  installCmd: string,
+  envKeys: string[] = []
+): string {
   if (isVite) {
+    const viteArgs = envKeys
+      .filter((k) => k.startsWith("VITE_"))
+      .flatMap((k) => [`ARG ${k}`, `ENV ${k}=$${k}`]);
+
     return [
       "FROM node:20-alpine AS builder",
       "WORKDIR /app",
       "COPY package*.json ./",
       `RUN ${installCmd}`,
       "COPY . .",
+      ...viteArgs,
       "RUN npm run build",
       "",
       "FROM nginx:alpine",
