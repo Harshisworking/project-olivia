@@ -320,5 +320,24 @@ export const UpdateProjectConfigSchema = z
   .refine((data) => data.repoUrl !== undefined || data.branch !== undefined, {
     message: "Provide at least repoUrl or branch to update",
   });
+  export type UpdateProjectConfig = z.infer<typeof UpdateProjectConfigSchema>;
+
+
+  // 11. GitHub App Integration (Repo & Branch Picker)
+export const GitHubRepoSummarySchema = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  fullName: z.string(),
+  private: z.boolean(),
+  defaultBranch: z.string(),
+  cloneUrl: z.string().url(),
+  updatedAt: z.string(),
+});
+export type GitHubRepoSummary = z.infer<typeof GitHubRepoSummarySchema>;
+
+export const GitHubBranchSchema = z.object({
+  name: z.string(),
+});
+export type GitHubBranch = z.infer<typeof GitHubBranchSchema>;
 
 

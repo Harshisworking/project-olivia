@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { DnsNameSchema } from "@olivia/shared";
+import GitHubRepositoryPicker from "@/components/projects/GitHubRepositoryPicker";
 
 type NodeOption = { id: string; name: string; status: string };
 type WorkspaceOption = {
@@ -19,6 +20,7 @@ export default function NewProjectPageClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const initialWorkspaceId = searchParams.get("workspaceId") ?? "";
+  const githubConnected = searchParams.get("github") === "connected";
   const [nodes, setNodes] = useState<NodeOption[]>([]);
   const [workspaces, setWorkspaces] = useState<WorkspaceOption[]>([]);
   const [loading, setLoading] = useState(true);
@@ -166,13 +168,16 @@ export default function NewProjectPageClient() {
               <span className="mt-1 block text-[11px] text-zinc-600">Lowercase letters, numbers, and hyphens.</span>
             </label>
           )}
-          <label className="block text-xs font-medium text-zinc-300">Git repository URL
-            <input required type="url" value={repoUrl} onChange={(event) => setRepoUrl(event.target.value)} className={inputClass} placeholder="https://github.com/acme/storefront" />
-          </label>
+          <GitHubRepositoryPicker
+            name={name}
+            repoUrl={repoUrl}
+            branch={branch}
+            connectedNotice={githubConnected}
+            onNameChange={setName}
+            onRepoUrlChange={setRepoUrl}
+            onBranchChange={setBranch}
+          />
           <div className="grid gap-4 sm:grid-cols-2">
-            <label className="block text-xs font-medium text-zinc-300">Branch
-              <input required value={branch} onChange={(event) => setBranch(event.target.value)} className={inputClass} />
-            </label>
             <label className="block text-xs font-medium text-zinc-300">Subpath <span className="text-zinc-600">(optional)</span>
               <input value={subpath} onChange={(event) => setSubpath(event.target.value)} className={inputClass} placeholder="apps/web" />
             </label>

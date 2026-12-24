@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent, type MouseEvent } from "react";
 import { useRouter } from "next/navigation";
 import { UpdateWorkspaceSchema } from "@olivia/shared";
+import GitHubRepositoryPicker from "@/components/projects/GitHubRepositoryPicker";
 
 type Deployment = { status: string };
 type Project = {
@@ -375,17 +376,17 @@ export default function WorkspaceDetailClient({ workspaceId }: { workspaceId: st
                   <input required pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?" value={dnsName} onChange={(event) => setDnsName(event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))} className={`${inputClass} font-mono`} placeholder="api" />
                 </label>
               </div>
-              <label className="block text-xs font-medium text-zinc-300">Git repository URL
-                <input required type="url" value={repoUrl} onChange={(event) => setRepoUrl(event.target.value)} className={inputClass} placeholder="https://github.com/acme/api" />
+              <GitHubRepositoryPicker
+                name={serviceName}
+                repoUrl={repoUrl}
+                branch={branch}
+                onNameChange={setServiceName}
+                onRepoUrlChange={setRepoUrl}
+                onBranchChange={setBranch}
+              />
+              <label className="block text-xs font-medium text-zinc-300">Subpath <span className="text-zinc-600">(optional)</span>
+                <input value={subpath} onChange={(event) => setSubpath(event.target.value)} className={inputClass} placeholder="apps/api" />
               </label>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <label className="block text-xs font-medium text-zinc-300">Branch
-                  <input required value={branch} onChange={(event) => setBranch(event.target.value)} className={inputClass} />
-                </label>
-                <label className="block text-xs font-medium text-zinc-300">Subpath <span className="text-zinc-600">(optional)</span>
-                  <input value={subpath} onChange={(event) => setSubpath(event.target.value)} className={inputClass} placeholder="apps/api" />
-                </label>
-              </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block text-xs font-medium text-zinc-300">Subdomain
                   <input required value={subdomain} onChange={(event) => setSubdomain(event.target.value)} className={inputClass} placeholder="api" />

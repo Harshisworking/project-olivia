@@ -44,6 +44,7 @@ model User {
   workspaces   Workspace[]
   projects     Project[]
   databases    DatabaseInstance[]
+  githubInstallations GitHubInstallation[]
   createdAt    DateTime           @default(now())
   updatedAt    DateTime           @updatedAt
 
@@ -203,4 +204,15 @@ model ProjectDatabase {
   @@unique([projectId, databaseId])
   @@index([projectId])
   @@index([databaseId])
+}
+
+model GitHubInstallation {
+  id String @id @default(cuid())
+  installationId Int @unique
+  accountLogin String
+  accountType String
+  userId String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
 import { useRouter } from "next/navigation";
+import GitHubRepositoryPicker from "@/components/projects/GitHubRepositoryPicker";
 import {
   CreateDatabaseRequestSchema,
   CreateServiceLinkSchema,
@@ -843,17 +844,17 @@ export default function CreateWorkspaceWizard({
                     <input required pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?" value={serviceDnsName} onChange={(event) => setServiceDnsName(event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))} className={`${inputClass} font-mono`} placeholder="frontend" />
                   </label>
                 </div>
-                <label className="block text-xs font-medium text-zinc-300">Git repository URL
-                  <input required type="url" value={repoUrl} onChange={(event) => setRepoUrl(event.target.value)} className={inputClass} placeholder="https://github.com/acme/dummychat" />
+                <GitHubRepositoryPicker
+                  name={serviceName}
+                  repoUrl={repoUrl}
+                  branch={branch}
+                  onNameChange={setServiceName}
+                  onRepoUrlChange={setRepoUrl}
+                  onBranchChange={setBranch}
+                />
+                <label className="block text-xs font-medium text-zinc-300">Subpath <span className="text-zinc-600">(optional)</span>
+                  <input value={subpath} onChange={(event) => setSubpath(event.target.value)} className={inputClass} placeholder="apps/web" />
                 </label>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="block text-xs font-medium text-zinc-300">Branch
-                    <input required value={branch} onChange={(event) => setBranch(event.target.value)} className={inputClass} />
-                  </label>
-                  <label className="block text-xs font-medium text-zinc-300">Subpath <span className="text-zinc-600">(optional)</span>
-                    <input value={subpath} onChange={(event) => setSubpath(event.target.value)} className={inputClass} placeholder="apps/web" />
-                  </label>
-                </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="block text-xs font-medium text-zinc-300">Subdomain
                     <input required value={subdomain} onChange={(event) => setSubdomain(event.target.value)} className={inputClass} placeholder="dummychat" />

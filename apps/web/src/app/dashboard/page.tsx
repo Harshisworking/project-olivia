@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { formatDateTime } from "@/lib/date-format";
+import GitHubRepositoryPicker from "@/components/projects/GitHubRepositoryPicker";
 
 type DeploymentSummary = {
   id: string;
@@ -294,13 +295,15 @@ export default function ProjectsDashboardPage() {
                   </select>
                 </Field>
               </div>
-              <Field label="Git repository URL">
-                <input required type="url" value={repoUrl} onChange={(event) => setRepoUrl(event.target.value)} className={inputClass} placeholder="https://github.com/acme/storefront" />
-              </Field>
+              <GitHubRepositoryPicker
+                name={name}
+                repoUrl={repoUrl}
+                branch={branch}
+                onNameChange={setName}
+                onRepoUrlChange={setRepoUrl}
+                onBranchChange={setBranch}
+              />
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Branch">
-                  <input required value={branch} onChange={(event) => setBranch(event.target.value)} className={inputClass} />
-                </Field>
                 <Field label="Subpath (optional)">
                   <input value={subpath} onChange={(event) => setSubpath(event.target.value)} className={inputClass} placeholder="apps/web" />
                 </Field>
