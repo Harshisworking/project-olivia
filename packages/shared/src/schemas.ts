@@ -313,12 +313,19 @@ export const ProjectConfigFields = {
     .max(100)
     .regex(/^[a-zA-Z0-9._/-]+$/, "Invalid branch name")
     .optional(),
+  autoDeploy: z.boolean().optional(),
+  watchPaths: z.string().nullable().optional(),
 };
 
 export const UpdateProjectConfigSchema = z
   .object(ProjectConfigFields)
-  .refine((data) => data.repoUrl !== undefined || data.branch !== undefined, {
-    message: "Provide at least repoUrl or branch to update",
+  .refine((data) =>
+    data.repoUrl !== undefined ||
+    data.branch !== undefined ||
+    data.autoDeploy !== undefined ||
+    data.watchPaths !== undefined,
+  {
+    message: "Provide at least one project configuration field to update",
   });
   export type UpdateProjectConfig = z.infer<typeof UpdateProjectConfigSchema>;
 

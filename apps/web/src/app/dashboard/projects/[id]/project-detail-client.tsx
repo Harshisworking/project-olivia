@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { formatDate, formatDateTime } from "@/lib/date-format";
 import { ServiceLinksPanel } from "@/components/projects/ServiceLinksPanel";
@@ -11,8 +11,10 @@ type Deployment = {
   status: string;
   startedAt: string;
   finishedAt: string | null;
-  errorMsg: string | null;
+  errorMessage: string | null;
   commitSha: string | null;
+  buildLogs: string | null;
+  branch: string;
 };
 
 type LinkedDatabase = {
@@ -41,6 +43,8 @@ export type ProjectDetails = {
   subdomain: string;
   repoUrl: string;
   branch: string;
+  autoDeploy: boolean;
+  watchPaths: string | null;
   hostPort: number;
   containerPort: number;
   containerId: string | null;
@@ -54,6 +58,10 @@ export type ProjectDetails = {
 
 type LogStream = "build" | "runtime";
 type StreamStatus = "Connected" | "Connecting" | "Disconnected";
+
+const subscribeToHydration = () => () => {};
+const getHydrationSnapshot = () => true;
+const getServerHydrationSnapshot = () => false;
 
 function getPreferredLogStream(project: ProjectDetails): LogStream {
   const latestDeployment = project.deployments[0];
@@ -79,6 +87,17 @@ function StatusBadge({ status }: { status: string }) {
       {status}
     </span>
   );
+}
+
+function formatDeploymentDuration(startedAt: string, finishedAt: string | null): string {
+  if (!finishedAt) return "In progress";
+  const durationMs = Date.parse(finishedAt) - Date.parse(startedAt);
+  if (!Number.isFinite(durationMs) || durationMs < 0) return "—";
+  const seconds = Math.floor(durationMs / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
 function ContainerRuntimeBadge({
@@ -148,12 +167,26 @@ export default function ProjectDetailClient({
   projectId: string;
   initialProject: ProjectDetails;
 }) {
+  const initialLatestDeployment = initialProject.deployments[0];
+  const initialIsDeploying = ["QUEUED", "BUILDING", "DEPLOYING"].includes(
+    initialLatestDeployment?.status ?? ""
+  );
+  const initialBuildTabDisabled = !initialIsDeploying && !initialLatestDeployment;
   const router = useRouter();
   const terminalRef = useRef<HTMLDivElement>(null);
   const [project, setProject] = useState<ProjectDetails | null>(initialProject);
   const projectRef = useRef<ProjectDetails | null>(initialProject);
+  const trackedDeploymentRef = useRef({
+    id: initialProject.deployments[0]?.id ?? "",
+    status: initialProject.deployments[0]?.status ?? "",
+  });
   const [selectedDeploymentId, setSelectedDeploymentId] = useState(initialProject.deployments[0]?.id ?? "");
   const [selectedLogStream, setSelectedLogStream] = useState<LogStream>(() => getPreferredLogStream(initialProject));
+  const hasHydrated = useSyncExternalStore(
+    subscribeToHydration,
+    getHydrationSnapshot,
+    getServerHydrationSnapshot,
+  );
   const [logBuffers, setLogBuffers] = useState<Record<LogStream, string[]>>({ build: [], runtime: [] });
   const [connectionStatus, setConnectionStatus] = useState<{ url: string; status: StreamStatus } | null>(null);
   const [followTail, setFollowTail] = useState(true);
@@ -165,6 +198,8 @@ export default function ProjectDetailClient({
   const [editingConfiguration, setEditingConfiguration] = useState(false);
   const [configRepoUrl, setConfigRepoUrl] = useState("");
   const [configBranch, setConfigBranch] = useState("");
+  const [configAutoDeploy, setConfigAutoDeploy] = useState(true);
+  const [configWatchPaths, setConfigWatchPaths] = useState("");
   const [savingConfiguration, setSavingConfiguration] = useState(false);
   const [configurationError, setConfigurationError] = useState("");
   const [configurationSaved, setConfigurationSaved] = useState(false);
@@ -184,7 +219,11 @@ export default function ProjectDetailClient({
   const isDeploying = actionPending === "deploy" ||
     ["QUEUED", "BUILDING", "DEPLOYING"].includes(latestDeploymentStatus);
   const buildLogs = logBuffers.build;
-  const buildTabDisabled = !isDeploying && buildLogs.length === 0;
+  const selectedDeployment = project?.deployments.find((deployment) => deployment.id === selectedDeploymentId);
+  const persistedBuildLogs = selectedDeployment?.buildLogs ?? "";
+  const buildTabDisabled = Boolean(hasHydrated
+    ? !isDeploying && buildLogs.length === 0 && !persistedBuildLogs && !selectedDeployment
+    : initialBuildTabDisabled);
   const runtimeTabDisabled = isDeploying || !project?.containerId;
   let activeLogStream = selectedLogStream;
   if (isDeploying) {
@@ -197,7 +236,7 @@ export default function ProjectDetailClient({
     activeLogStream = "build";
   }
 
-  const loadProject = useCallback(async () => {
+  const loadProject = useCallback(async (): Promise<ProjectDetails | null> => {
     setError("");
     try {
       const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}`, { cache: "no-store" });
@@ -205,7 +244,7 @@ export default function ProjectDetailClient({
         projectRef.current = null;
         setProject(null);
         setError("Project not found or you do not have access to it.");
-        return;
+        return null;
       }
       if (!response.ok) throw new Error("Could not load project details.");
       const data = await response.json() as ProjectDetails;
@@ -218,14 +257,64 @@ export default function ProjectDetailClient({
       };
       projectRef.current = updatedProject;
       setProject(updatedProject);
-      setSelectedLogStream(getPreferredLogStream(updatedProject));
-      setSelectedDeploymentId((current) => current || data.deployments[0]?.id || "");
+      return updatedProject;
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Could not load project details.");
+      return null;
     } finally {
       setLoading(false);
     }
   }, [projectId]);
+
+  const trackDeployment = useCallback((deployment: Pick<Deployment, "id" | "status">) => {
+    trackedDeploymentRef.current = { id: deployment.id, status: deployment.status };
+    setSelectedDeploymentId(deployment.id);
+    setLogBuffers((current) => ({ ...current, build: [] }));
+    if (["QUEUED", "BUILDING"].includes(deployment.status)) {
+      setSelectedLogStream("build");
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let polling = false;
+
+    const pollProject = async () => {
+      if (polling) return;
+      polling = true;
+      try {
+        const updatedProject = await loadProject();
+        if (!active || !updatedProject) return;
+
+        const latestDeployment = updatedProject.deployments[0];
+        if (!latestDeployment) return;
+
+        const tracked = trackedDeploymentRef.current;
+        const isActive = ["QUEUED", "BUILDING"].includes(latestDeployment.status);
+        const isNewDeployment = latestDeployment.id !== tracked.id;
+        const becameActive = !isNewDeployment &&
+          isActive &&
+          !["QUEUED", "BUILDING"].includes(tracked.status);
+
+        if (isNewDeployment || becameActive) {
+          trackDeployment(latestDeployment);
+        } else {
+          trackedDeploymentRef.current = {
+            id: latestDeployment.id,
+            status: latestDeployment.status,
+          };
+        }
+      } finally {
+        polling = false;
+      }
+    };
+
+    const interval = window.setInterval(() => void pollProject(), 3000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [loadProject, trackDeployment]);
 
   const activeStreamUrl = activeLogStream === "build"
     ? selectedDeploymentId
@@ -303,9 +392,7 @@ export default function ProjectDetailClient({
       await loadProject();
       if (isContainerAction) router.refresh();
       if (result.deployment?.id) {
-        setLogBuffers((current) => ({ ...current, build: [] }));
-        setSelectedLogStream("build");
-        setSelectedDeploymentId(result.deployment.id);
+        trackDeployment(result.deployment);
       }
     } catch (actionFailure) {
       setActionError(actionFailure instanceof Error ? actionFailure.message : "Project action failed.");
@@ -322,6 +409,8 @@ export default function ProjectDetailClient({
     if (!project) return;
     setConfigRepoUrl(project.repoUrl);
     setConfigBranch(project.branch);
+    setConfigAutoDeploy(project.autoDeploy);
+    setConfigWatchPaths(project.watchPaths ?? "");
     setConfigurationError("");
     setConfigurationSaved(false);
     setEditingConfiguration(true);
@@ -337,12 +426,9 @@ export default function ProjectDetailClient({
     const updates = {
       ...(repoUrl ? { repoUrl } : {}),
       ...(branch ? { branch } : {}),
+      autoDeploy: configAutoDeploy,
+      watchPaths: configWatchPaths.trim() || null,
     };
-    if (Object.keys(updates).length === 0) {
-      setConfigurationError("Enter a repository URL or branch.");
-      setSavingConfiguration(false);
-      return;
-    }
 
     try {
       const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}`, {
@@ -511,8 +597,13 @@ export default function ProjectDetailClient({
     );
   }
 
-  const selectedDeployment = project.deployments.find((deployment) => deployment.id === selectedDeploymentId);
-  const logs = logBuffers[activeLogStream];
+  const persistedBuildLines = persistedBuildLogs ? persistedBuildLogs.split(/\r?\n/) : [];
+  if (persistedBuildLogs.endsWith("\n") || persistedBuildLogs.endsWith("\r")) {
+    persistedBuildLines.pop();
+  }
+  const logs = activeLogStream === "build" && buildLogs.length === 0
+    ? persistedBuildLines
+    : logBuffers[activeLogStream];
   const displayedStreamStatus: StreamStatus = !activeStreamUrl
     ? "Disconnected"
     : connectionStatus?.url === activeStreamKey
@@ -538,6 +629,12 @@ export default function ProjectDetailClient({
             <span className="text-[10px] font-medium uppercase tracking-wide text-zinc-500">Deployment:</span>
             <StatusBadge status={selectedDeployment?.status ?? "NOT DEPLOYED"} />
             <ContainerRuntimeBadge containerStatus={containerStatus} />
+            {project.autoDeploy && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/20 bg-emerald-300/10 px-2 py-1 font-mono text-[9px] font-semibold tracking-wide text-emerald-200">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                Auto-deploy
+              </span>
+            )}
           </div>
           <a href={`https://${project.subdomain}.dragoleo.site`} target="_blank" rel="noreferrer" className="mt-2 inline-block font-mono text-sm text-cyan-300 hover:text-cyan-200">
             {project.subdomain}.dragoleo.site ↗
@@ -643,11 +740,13 @@ export default function ProjectDetailClient({
               <p className="text-zinc-600">
                 {activeLogStream === "runtime"
                   ? "Waiting for runtime logs…"
-                  : !isDeploying
-                    ? "Build output is available during deployments."
-                  : selectedDeploymentId
-                    ? "Waiting for build output…"
-                    : "Select a deployment to view its logs."}
+                  : selectedDeployment
+                    ? ["QUEUED", "BUILDING", "DEPLOYING"].includes(selectedDeployment.status)
+                      ? "Waiting for build output…"
+                      : "No build logs were saved for this deployment."
+                    : isDeploying
+                      ? "Waiting for build output…"
+                      : "Select a deployment to view its logs."}
               </p>
             )}
           </div>
@@ -673,6 +772,34 @@ export default function ProjectDetailClient({
                   <dt className="text-zinc-500">Branch</dt>
                   <dd><input aria-label="Branch" value={configBranch} onChange={(event) => setConfigBranch(event.target.value)} className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-emerald-400" /></dd>
                 </div>
+                <div className="grid gap-2 sm:grid-cols-[100px_minmax(0,1fr)] sm:items-center">
+                  <dt className="text-zinc-500">Auto-deploy</dt>
+                  <dd>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-label="Auto-deploy on push"
+                      aria-checked={configAutoDeploy}
+                      onClick={() => setConfigAutoDeploy((enabled) => !enabled)}
+                      className={`relative h-5 w-9 rounded-full transition ${configAutoDeploy ? "bg-emerald-400" : "bg-zinc-700"} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-900`}
+                    >
+                      <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-zinc-950 transition-transform ${configAutoDeploy ? "translate-x-4" : "translate-x-0.5"}`} />
+                    </button>
+                    <span className="ml-2 text-xs text-zinc-300">Auto-deploy on push</span>
+                  </dd>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-[100px_minmax(0,1fr)] sm:items-center">
+                  <dt className="text-zinc-500">Watch paths</dt>
+                  <dd>
+                    <input
+                      aria-label="Watch paths"
+                      value={configWatchPaths}
+                      onChange={(event) => setConfigWatchPaths(event.target.value)}
+                      className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-emerald-400"
+                      placeholder="apps/web,packages/shared (optional)"
+                    />
+                  </dd>
+                </div>
                 <div className="flex justify-between gap-3"><dt className="text-zinc-500">Server node</dt><dd className="text-right text-zinc-300">{project.node.name}</dd></div>
                 <div className="flex justify-between gap-3"><dt className="text-zinc-500">Ports</dt><dd className="font-mono text-zinc-300">{project.hostPort} → {project.containerPort}</dd></div>
                 <div className="flex justify-between gap-3"><dt className="text-zinc-500">Container</dt><dd className="font-mono text-zinc-300">{project.containerId?.slice(0, 12) ?? "Not running"}</dd></div>
@@ -687,6 +814,8 @@ export default function ProjectDetailClient({
             <dl className="mt-4 space-y-3 text-xs">
               <div className="flex justify-between gap-3"><dt className="text-zinc-500">Repository</dt><dd className="max-w-[65%] truncate text-right text-zinc-300" title={project.repoUrl}>{project.repoUrl.replace(/^https?:\/\/(www\.)?/, "")}</dd></div>
               <div className="flex justify-between gap-3"><dt className="text-zinc-500">Branch</dt><dd className="font-mono text-zinc-300">{project.branch}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-zinc-500">Auto-deploy on push</dt><dd className="text-right text-zinc-300">{project.autoDeploy ? "Enabled" : "Disabled"}</dd></div>
+              {project.watchPaths && <div className="flex justify-between gap-3"><dt className="text-zinc-500">Watch paths</dt><dd className="max-w-[65%] text-right font-mono text-zinc-300">{project.watchPaths}</dd></div>}
               <div className="flex justify-between gap-3"><dt className="text-zinc-500">Server node</dt><dd className="text-right text-zinc-300">{project.node.name}</dd></div>
               <div className="flex justify-between gap-3"><dt className="text-zinc-500">Ports</dt><dd className="font-mono text-zinc-300">{project.hostPort} → {project.containerPort}</dd></div>
               <div className="flex justify-between gap-3"><dt className="text-zinc-500">Container</dt><dd className="font-mono text-zinc-300">{project.containerId?.slice(0, 12) ?? "Not running"}</dd></div>
@@ -890,30 +1019,60 @@ export default function ProjectDetailClient({
       <section className="mt-6 overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/45">
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
           <div>
-            <h2 className="text-sm font-semibold">Deployment history</h2>
+            <h2 className="text-sm font-semibold">Deployments</h2>
             <p className="mt-1 text-xs text-zinc-500">Select a deployment to replay its build logs.</p>
           </div>
-          <span className="font-mono text-xs text-zinc-600">{project.deployments.length} total</span>
+          <div className="flex items-center gap-3">
+            <span className="font-mono text-xs text-zinc-600">{project.deployments.length} recent</span>
+            {project.deployments[0] && (
+              <button
+                type="button"
+                onClick={() => selectDeployment(project.deployments[0].id)}
+                className="rounded-md border border-emerald-300/20 px-2.5 py-1.5 text-[11px] font-medium text-emerald-200 transition hover:bg-emerald-300/10"
+              >
+                Latest / active
+              </button>
+            )}
+          </div>
         </div>
         {project.deployments.length === 0 ? (
           <p className="px-5 py-8 text-sm text-zinc-500">No deployments yet.</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] text-left text-xs">
+            <table className="w-full min-w-[760px] text-left text-xs">
               <thead className="text-[10px] uppercase tracking-wider text-zinc-600">
-                <tr><th className="px-5 py-3 font-medium">Status</th><th className="px-5 py-3 font-medium">Started</th><th className="px-5 py-3 font-medium">Finished</th><th className="px-5 py-3 font-medium">Error</th></tr>
+                <tr><th className="px-5 py-3 font-medium">Status</th><th className="px-5 py-3 font-medium">Commit</th><th className="px-5 py-3 font-medium">Branch / started</th><th className="px-5 py-3 font-medium">Duration</th><th className="px-5 py-3 font-medium">Logs</th></tr>
               </thead>
               <tbody>
                 {project.deployments.map((deployment) => (
                   <tr
                     key={deployment.id}
-                    onClick={() => selectDeployment(deployment.id)}
-                    className={`cursor-pointer border-t border-zinc-800/70 transition hover:bg-zinc-800/40 ${deployment.id === selectedDeploymentId ? "bg-emerald-400/[0.04]" : ""}`}
+                    className={`border-t border-zinc-800/70 transition hover:bg-zinc-800/40 ${deployment.id === selectedDeploymentId ? "bg-emerald-400/[0.04]" : ""}`}
                   >
                     <td className="px-5 py-3"><StatusBadge status={deployment.status} /></td>
-                    <td className="px-5 py-3 text-zinc-400">{formatDateTime(deployment.startedAt)}</td>
-                    <td className="px-5 py-3 text-zinc-500">{deployment.finishedAt ? formatDateTime(deployment.finishedAt) : "—"}</td>
-                    <td className="max-w-xs truncate px-5 py-3 text-rose-300/80" title={deployment.errorMsg ?? ""}>{deployment.errorMsg ?? "—"}</td>
+                    <td className="px-5 py-3 font-mono text-zinc-400" title={deployment.commitSha ?? ""}>
+                      {deployment.commitSha ? deployment.commitSha.slice(0, 7) : "—"}
+                    </td>
+                    <td className="px-5 py-3">
+                      <span className="block font-mono text-zinc-300">{deployment.branch}</span>
+                      <span className="mt-1 block text-[11px] text-zinc-500">{formatDateTime(deployment.startedAt)}</span>
+                      {deployment.errorMessage && (
+                        <span className="mt-1 block max-w-sm truncate text-[11px] text-rose-300/80" title={deployment.errorMessage}>
+                          {deployment.errorMessage}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-5 py-3 text-zinc-400">{formatDeploymentDuration(deployment.startedAt, deployment.finishedAt)}</td>
+                    <td className="px-5 py-3">
+                      <button
+                        type="button"
+                        onClick={() => selectDeployment(deployment.id)}
+                        aria-pressed={deployment.id === selectedDeploymentId}
+                        className={`rounded-md border px-2.5 py-1.5 text-[11px] font-medium transition ${deployment.id === selectedDeploymentId ? "border-emerald-300/30 bg-emerald-300/10 text-emerald-200" : "border-zinc-700 text-zinc-300 hover:border-zinc-500 hover:bg-zinc-800"}`}
+                      >
+                        View logs
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>

@@ -4,7 +4,7 @@ import {
   ProjectDatabaseLinksSchema,
 } from "@olivia/shared";
 import { z } from "zod";
-import { controlAgentContainer } from "@/lib/agent-client";
+import { controlAgentContainer, getAgentContainerStatus } from "@/lib/agent-client";
 import { requireSession } from "@/lib/auth-guard";
 import { encryptSecret } from "@/lib/crypto";
 import { db } from "@/lib/db";
@@ -53,8 +53,29 @@ export async function GET(
       ...(isAdmin ? {} : { userId: session.user.id }),
     },
     include: {
-      node: { select: { id: true, name: true, tailscaleIp: true, status: true } },
-      deployments: { orderBy: { startedAt: "desc" }, take: 20 },
+      node: {
+        select: {
+          id: true,
+          name: true,
+          tailscaleIp: true,
+          status: true,
+          agentPort: true,
+          agentSecret: true,
+        },
+      },
+      deployments: {
+        select: {
+          id: true,
+          status: true,
+          commitSha: true,
+          errorMsg: true,
+          startedAt: true,
+          finishedAt: true,
+          buildLogs: true,
+        },
+        orderBy: { startedAt: "desc" },
+        take: 20,
+      },
       envVars: { select: { id: true, key: true, createdAt: true } },
       databaseLinks: {
         include: {
@@ -70,11 +91,24 @@ export async function GET(
     return Response.json({ error: "Project not found" }, { status: 404 });
   }
 
+  const containerStatus = project.containerId
+    ? await getAgentContainerStatus(project.node, project.containerId)
+    : { status: "not_deployed" as const, running: false };
+  const node = project.node;
+
   return Response.json({
     ...project,
+    deployments: project.deployments.map(({ errorMsg, ...deployment }) => ({
+      ...deployment,
+      branch: project.branch,
+      errorMessage: errorMsg,
+    })),
+    containerStatus,
     node: {
-      ...project.node,
-      tailscaleIp: isAdmin ? project.node.tailscaleIp : "managed-node",
+      id: node.id,
+      name: node.name,
+      tailscaleIp: isAdmin ? node.tailscaleIp : "managed-node",
+      status: node.status,
     },
   });
 }
@@ -104,14 +138,21 @@ export async function PATCH(
     return Response.json({ error: "Project not found" }, { status: 404 });
   }
 
-  const { repoUrl, branch, databaseLinks, envVars } = parsed.data;
+  const { repoUrl, branch, autoDeploy, watchPaths, databaseLinks, envVars } = parsed.data;
 
-  if (repoUrl !== undefined || branch !== undefined) {
+  if (
+    repoUrl !== undefined ||
+    branch !== undefined ||
+    autoDeploy !== undefined ||
+    watchPaths !== undefined
+  ) {
     await db.project.update({
       where: { id: project.id },
       data: {
         ...(repoUrl !== undefined ? { repoUrl } : {}),
         ...(branch !== undefined ? { branch } : {}),
+        ...(autoDeploy !== undefined ? { autoDeploy } : {}),
+        ...(watchPaths !== undefined ? { watchPaths } : {}),
       },
     });
   }

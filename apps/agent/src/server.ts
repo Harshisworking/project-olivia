@@ -58,11 +58,13 @@ type DeployCallback =
     containerId: string;
     runtime: DetectedRuntime;
     containerPort: number;
+    buildLogs: string;
   }
   | {
     deploymentId: string;
     status: "FAILED";
     error: string;
+    buildLogs: string;
   };
 
 const deployPayloadSchema = DeployRequestSchema.pick({
@@ -84,6 +86,7 @@ const deployPayloadSchema = DeployRequestSchema.pick({
 
 const app = Fastify({ logger: true });
 const deploymentLogs = new Map<string, DeploymentLogStream>();
+const MAX_BUILD_LOG_BYTES = 200 * 1024;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -94,6 +97,15 @@ const DOCKER_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function appendCappedBuildLog(current: string, chunk: string): string {
+  const combined = Buffer.from(current + chunk, "utf8");
+  if (combined.length <= MAX_BUILD_LOG_BYTES) return combined.toString("utf8");
+
+  let start = combined.length - MAX_BUILD_LOG_BYTES;
+  while ((combined[start] & 0xc0) === 0x80) start += 1;
+  return combined.subarray(start).toString("utf8");
 }
 
 async function postCallback(callbackUrl: string, payload: DeployCallback): Promise<void> {
@@ -118,8 +130,10 @@ async function postCallback(callbackUrl: string, payload: DeployCallback): Promi
 }
 
 async function deployInBackground(payload: DeployPayload, stream: DeploymentLogStream): Promise<void> {
+  let buildLogs = "";
   const onLog = (line: string) => {
     if (!line) return;
+    buildLogs = appendCappedBuildLog(buildLogs, line);
     stream.logs.push(line);
     for (const listener of stream.listeners) {
       listener({ type: "log", line });
@@ -154,6 +168,7 @@ async function deployInBackground(payload: DeployPayload, stream: DeploymentLogS
       containerId: result.containerId,
       runtime: result.runtime,
       containerPort: result.containerPort,
+      buildLogs,
     };
   } catch (error) {
     const message = getErrorMessage(error);
@@ -173,6 +188,7 @@ async function deployInBackground(payload: DeployPayload, stream: DeploymentLogS
       deploymentId: payload.deploymentId,
       status: "FAILED",
       error: message,
+      buildLogs,
     };
   }
 

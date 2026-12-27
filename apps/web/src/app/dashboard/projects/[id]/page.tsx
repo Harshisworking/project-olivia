@@ -23,7 +23,19 @@ async function ProjectDetailContent({
     },
     include: {
       node: true,
-      deployments: { orderBy: { startedAt: "desc" }, take: 20 },
+      deployments: {
+        select: {
+          id: true,
+          status: true,
+          commitSha: true,
+          errorMsg: true,
+          startedAt: true,
+          finishedAt: true,
+          buildLogs: true,
+        },
+        orderBy: { startedAt: "desc" },
+        take: 20,
+      },
       envVars: { select: { id: true, key: true, createdAt: true } },
       workspace: { select: { id: true } },
       databaseLinks: {
@@ -51,8 +63,10 @@ async function ProjectDetailContent({
       tailscaleIp: isAdmin ? node.tailscaleIp : "managed-node",
       status: node.status,
     },
-    deployments: project.deployments.map((deployment) => ({
+    deployments: project.deployments.map(({ errorMsg, ...deployment }) => ({
       ...deployment,
+      branch: project.branch,
+      errorMessage: errorMsg,
       startedAt: deployment.startedAt.toISOString(),
       finishedAt: deployment.finishedAt?.toISOString() ?? null,
     })),

@@ -18,6 +18,7 @@ type Project = {
   subdomain: string;
   repoUrl: string;
   branch: string;
+  autoDeploy: boolean;
   hostPort: number;
   node: { id: string; name: string; status: string };
   latestDeployment: DeploymentSummary | null;
@@ -234,7 +235,15 @@ export default function ProjectsDashboardPage() {
                   <h2 className="truncate text-base font-semibold text-zinc-100 group-hover:text-white">{project.name}</h2>
                   <p className="mt-1 truncate font-mono text-xs text-cyan-300">{project.subdomain}.dragoleo.site</p>
                 </div>
-                <DeploymentBadge status={project.latestDeployment?.status} />
+                <div className="flex flex-col items-end gap-2">
+                  <DeploymentBadge status={project.latestDeployment?.status} />
+                  {project.autoDeploy && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/20 bg-emerald-300/10 px-2 py-1 font-mono text-[9px] font-semibold tracking-wide text-emerald-200">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                      Auto-deploy
+                    </span>
+                  )}
+                </div>
               </div>
               <div className="mt-5 space-y-3 border-t border-zinc-800 pt-4 text-xs">
                 <div className="flex items-center justify-between gap-3">
