@@ -50,5 +50,11 @@ export async function GET(request: Request): Promise<Response> {
     },
   });
 
-  return NextResponse.redirect(new URL("/projects/new?github=connected", request.url));
+  const baseUrl =
+    process.env.NEXT_PUBLIC_APP_URL ||
+    process.env.AUTH_URL ||
+    request.url;
+
+  return NextResponse.redirect(new URL("/projects/new?github=connected", baseUrl));
+
 }
