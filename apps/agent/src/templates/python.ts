@@ -19,6 +19,10 @@ export function buildPythonDockerfile(opts: PythonTemplateOptions): string {
     lines.push('RUN python -c "import gunicorn" 2>/dev/null || pip install --no-cache-dir gunicorn');
   }
 
-  lines.push("ENV PORT=8000", "EXPOSE 8000", `CMD ${opts.cmd}`);
+  lines.push(
+    "ENV PORT=8000",
+    "EXPOSE 8000",
+    `CMD ${JSON.stringify(["sh", "-c", opts.cmd])}`,
+  );
   return lines.join("\n");
 }

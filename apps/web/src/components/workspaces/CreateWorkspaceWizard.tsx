@@ -701,11 +701,11 @@ export default function CreateWorkspaceWizard({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-zinc-950/90 p-3 backdrop-blur-sm sm:items-center sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-zinc-950/90 p-4 backdrop-blur-sm"
       onMouseDown={closeOnBackdrop}
     >
-      <section role="dialog" aria-modal="true" aria-labelledby="create-workspace-wizard-title" className="my-3 w-full max-w-3xl overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-900 shadow-2xl">
-        <div className="border-b border-zinc-800 px-5 py-4 sm:px-7">
+      <section role="dialog" aria-modal="true" aria-labelledby="create-workspace-wizard-title" className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-900 shadow-2xl">
+        <div className="shrink-0 border-b border-zinc-800 px-5 py-4 sm:px-7">
           <div className="flex items-start justify-between gap-4">
             <div>
               <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-emerald-300">Workspace setup</p>
@@ -727,11 +727,11 @@ export default function CreateWorkspaceWizard({
           </ol>
         </div>
 
-        <div className="max-h-[min(72vh,720px)] overflow-y-auto p-5 sm:p-7">
+        <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-7">
           {formError && step === 1 && <p role="alert" className="mb-4 rounded-lg border border-rose-400/20 bg-rose-400/5 px-3 py-2 text-sm text-rose-200">{formError}</p>}
 
           {step === 1 && (
-            <form onSubmit={nextFromBasics} className="space-y-5">
+            <form id="workspace-basics-form" onSubmit={nextFromBasics} className="space-y-5">
               <div>
                 <h3 className="text-base font-semibold">Workspace Basics</h3>
                 <p className="mt-1 text-xs text-zinc-500">Choose a name, server, and whether this workspace needs a database.</p>
@@ -776,9 +776,6 @@ export default function CreateWorkspaceWizard({
                   ))}
                 </div>
               </fieldset>
-              <div className="flex justify-end border-t border-zinc-800 pt-4">
-                <button type="submit" className="rounded-lg bg-emerald-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-emerald-300">Next</button>
-              </div>
             </form>
           )}
 
@@ -821,10 +818,6 @@ export default function CreateWorkspaceWizard({
                   </div>
                 ))}
                 {queuedDatabases.length === 0 && <p className="text-xs text-zinc-600">No databases queued yet.</p>}
-              </div>
-              <div className="flex justify-between border-t border-zinc-800 pt-4">
-                <button type="button" onClick={() => { setStep(1); setFormError(""); setFieldTouched(false); }} className="rounded-lg border border-zinc-700 px-4 py-2.5 text-sm text-zinc-300 hover:bg-zinc-800">Back</button>
-                <button type="button" disabled={queuedDatabases.length === 0} onClick={() => { setStep(3); setFormError(""); }} className="rounded-lg bg-emerald-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 disabled:cursor-not-allowed disabled:opacity-40">Next</button>
               </div>
             </div>
           )}
@@ -965,10 +958,6 @@ export default function CreateWorkspaceWizard({
                 ))}
                 {queuedServices.length === 0 && <p className="text-xs text-zinc-600">No services queued yet. You can continue and add services later.</p>}
               </div>
-              <div className="flex justify-between border-t border-zinc-800 pt-4">
-                <button type="button" onClick={() => { setStep(requiresDatabase ? 2 : 1); setFormError(""); setFieldTouched(false); }} className="rounded-lg border border-zinc-700 px-4 py-2.5 text-sm text-zinc-300 hover:bg-zinc-800">Back</button>
-                <button type="button" onClick={() => { setStep(4); setFormError(""); }} className="rounded-lg bg-emerald-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-emerald-300">Next: Links</button>
-              </div>
             </div>
           )}
 
@@ -978,6 +967,9 @@ export default function CreateWorkspaceWizard({
                 <h3 className="text-base font-semibold">Inter-service Links</h3>
                 <p className="mt-1 text-xs text-zinc-500">Expose one service to another through an internal HTTP URL.</p>
               </div>
+              <p className="rounded-lg border border-cyan-300/10 bg-cyan-300/5 px-3 py-2 text-xs leading-5 text-cyan-100/80">
+                For server-side calls only (e.g., Next.js / backend APIs). Static/browser-side frontends run in the user&apos;s browser and must use a public URL env var (e.g., VITE_API_URL) instead of internal Docker DNS.
+              </p>
               <div className="space-y-3">
                 <div>
                   <h4 className="text-sm font-semibold text-zinc-300">Database Links</h4>
@@ -1046,12 +1038,6 @@ export default function CreateWorkspaceWizard({
                 <div className="space-y-5">
                   <div className="rounded-xl border border-dashed border-zinc-700 bg-zinc-950/40 px-5 py-10 text-center">
                     <p className="text-sm text-zinc-400">Add at least 2 services to create inter-service links, or continue to Launch.</p>
-                    <button type="button" onClick={() => setStep(5)} className="mt-5 rounded-lg bg-emerald-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-emerald-300">
-                      Continue to Launch
-                    </button>
-                  </div>
-                  <div className="border-t border-zinc-800 pt-4">
-                    <button type="button" onClick={() => setStep(3)} className="rounded-lg border border-zinc-700 px-4 py-2.5 text-sm text-zinc-300 hover:bg-zinc-800">Back</button>
                   </div>
                 </div>
               ) : (
@@ -1133,10 +1119,6 @@ export default function CreateWorkspaceWizard({
                       );
                     })}
                     {queuedServiceLinks.length === 0 && <p className="text-xs text-zinc-600">No inter-service links queued yet.</p>}
-                  </div>
-                  <div className="flex justify-between border-t border-zinc-800 pt-4">
-                    <button type="button" onClick={() => setStep(3)} className="rounded-lg border border-zinc-700 px-4 py-2.5 text-sm text-zinc-300 hover:bg-zinc-800">Back</button>
-                    <button type="button" onClick={() => setStep(5)} className="rounded-lg bg-emerald-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-emerald-300">Continue to Launch</button>
                   </div>
                 </>
               )}
@@ -1220,21 +1202,43 @@ export default function CreateWorkspaceWizard({
                 </div>
               )}
               {launchError && <p role="alert" className="rounded-lg border border-rose-400/20 bg-rose-400/5 px-3 py-2 text-sm text-rose-200">{launchError}</p>}
-              <div className="flex justify-between border-t border-zinc-800 pt-4">
-                <button type="button" disabled={provisioning || Boolean(realWorkspaceId)} onClick={() => setStep(4)} className="rounded-lg border border-zinc-700 px-4 py-2.5 text-sm text-zinc-300 hover:bg-zinc-800 disabled:opacity-40">Back</button>
-                <div className="flex gap-2">
-                  <button type="button" disabled={provisioning} onClick={onClose} className="rounded-lg border border-zinc-700 px-4 py-2.5 text-sm text-zinc-300 hover:bg-zinc-800 disabled:opacity-40">Cancel</button>
-                  <button type="button" disabled={provisioning} onClick={() => void launchWorkspace()} className="rounded-lg bg-emerald-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-emerald-300 disabled:cursor-wait disabled:opacity-50">
-                    {provisioning ? "Launching…" : launchError ? "Retry" : "Create & Deploy Workspace"}
-                  </button>
-                </div>
-              </div>
             </div>
           )}
-
-          {step !== 5 && (
-            <div className="mt-5 flex justify-end border-t border-zinc-800 pt-4">
-              <button type="button" disabled={provisioning} onClick={onClose} className="rounded-lg border border-zinc-700 px-4 py-2.5 text-sm text-zinc-300 hover:bg-zinc-800 disabled:opacity-40">Cancel</button>
+        </div>
+        <div className="shrink-0 border-t border-zinc-800 px-5 py-4 sm:px-7">
+          {step === 5 ? (
+            <div className="flex justify-between gap-3">
+              <button type="button" disabled={provisioning || Boolean(realWorkspaceId)} onClick={() => setStep(4)} className="rounded-lg border border-zinc-700 px-4 py-2.5 text-sm text-zinc-300 hover:bg-zinc-800 disabled:opacity-40">Back</button>
+              <div className="flex gap-2">
+                <button type="button" disabled={provisioning} onClick={onClose} className="rounded-lg border border-zinc-700 px-4 py-2.5 text-sm text-zinc-300 hover:bg-zinc-800 disabled:opacity-40">Cancel</button>
+                <button type="button" disabled={provisioning} onClick={() => void launchWorkspace()} className="rounded-lg bg-emerald-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-emerald-300 disabled:cursor-wait disabled:opacity-50">
+                  {provisioning ? "Launching…" : launchError ? "Retry" : "Create & Deploy Workspace"}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex justify-between gap-3">
+              {step === 1 ? (
+                <span />
+              ) : step === 2 ? (
+                <button type="button" onClick={() => { setStep(1); setFormError(""); setFieldTouched(false); }} className="rounded-lg border border-zinc-700 px-4 py-2.5 text-sm text-zinc-300 hover:bg-zinc-800">Back</button>
+              ) : step === 3 ? (
+                <button type="button" onClick={() => { setStep(requiresDatabase ? 2 : 1); setFormError(""); setFieldTouched(false); }} className="rounded-lg border border-zinc-700 px-4 py-2.5 text-sm text-zinc-300 hover:bg-zinc-800">Back</button>
+              ) : (
+                <button type="button" onClick={() => setStep(3)} className="rounded-lg border border-zinc-700 px-4 py-2.5 text-sm text-zinc-300 hover:bg-zinc-800">Back</button>
+              )}
+              <div className="flex gap-2">
+                <button type="button" disabled={provisioning} onClick={onClose} className="rounded-lg border border-zinc-700 px-4 py-2.5 text-sm text-zinc-300 hover:bg-zinc-800 disabled:opacity-40">Cancel</button>
+                {step === 1 ? (
+                  <button type="submit" form="workspace-basics-form" className="rounded-lg bg-emerald-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-emerald-300">Next</button>
+                ) : step === 2 ? (
+                  <button type="button" disabled={queuedDatabases.length === 0} onClick={() => { setStep(3); setFormError(""); }} className="rounded-lg bg-emerald-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 disabled:cursor-not-allowed disabled:opacity-40">Next</button>
+                ) : step === 3 ? (
+                  <button type="button" onClick={() => { setStep(4); setFormError(""); }} className="rounded-lg bg-emerald-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-emerald-300">Next: Links</button>
+                ) : (
+                  <button type="button" onClick={() => setStep(5)} className="rounded-lg bg-emerald-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-emerald-300">Continue to Launch</button>
+                )}
+              </div>
             </div>
           )}
         </div>

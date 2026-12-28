@@ -629,12 +629,10 @@ export default function ProjectDetailClient({
             <span className="text-[10px] font-medium uppercase tracking-wide text-zinc-500">Deployment:</span>
             <StatusBadge status={selectedDeployment?.status ?? "NOT DEPLOYED"} />
             <ContainerRuntimeBadge containerStatus={containerStatus} />
-            {project.autoDeploy && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/20 bg-emerald-300/10 px-2 py-1 font-mono text-[9px] font-semibold tracking-wide text-emerald-200">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                Auto-deploy
-              </span>
-            )}
+            <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-1 font-mono text-[9px] font-semibold tracking-wide ${project.autoDeploy ? "border-emerald-300/20 bg-emerald-300/10 text-emerald-200" : "border-zinc-700 bg-zinc-800/70 text-zinc-400"}`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${project.autoDeploy ? "bg-emerald-400" : "bg-zinc-500"}`} />
+              Auto-deploy: {project.autoDeploy ? "On" : "Off"}
+            </span>
           </div>
           <a href={`https://${project.subdomain}.dragoleo.site`} target="_blank" rel="noreferrer" className="mt-2 inline-block font-mono text-sm text-cyan-300 hover:text-cyan-200">
             {project.subdomain}.dragoleo.site ↗
@@ -775,29 +773,38 @@ export default function ProjectDetailClient({
                 <div className="grid gap-2 sm:grid-cols-[100px_minmax(0,1fr)] sm:items-center">
                   <dt className="text-zinc-500">Auto-deploy</dt>
                   <dd>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-label="Auto-deploy on push"
-                      aria-checked={configAutoDeploy}
-                      onClick={() => setConfigAutoDeploy((enabled) => !enabled)}
-                      className={`relative h-5 w-9 rounded-full transition ${configAutoDeploy ? "bg-emerald-400" : "bg-zinc-700"} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-900`}
-                    >
-                      <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-zinc-950 transition-transform ${configAutoDeploy ? "translate-x-4" : "translate-x-0.5"}`} />
-                    </button>
-                    <span className="ml-2 text-xs text-zinc-300">Auto-deploy on push</span>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-label="Auto-deploy on push"
+                        aria-checked={configAutoDeploy}
+                        onClick={() => setConfigAutoDeploy((enabled) => !enabled)}
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors ${configAutoDeploy ? "bg-emerald-400" : "bg-zinc-700"} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-900`}
+                      >
+                        <span className={`inline-block h-4 w-4 transform rounded-full bg-zinc-950 transition-transform ${configAutoDeploy ? "translate-x-4" : "translate-x-0.5"}`} />
+                      </button>
+                      <span className="min-w-0 text-xs text-zinc-300">Auto-deploy on GitHub push</span>
+                    </div>
+                    <p className="mt-1 text-[11px] leading-5 text-zinc-600">
+                      When disabled, GitHub pushes will not trigger deployments for this project.
+                    </p>
                   </dd>
                 </div>
                 <div className="grid gap-2 sm:grid-cols-[100px_minmax(0,1fr)] sm:items-center">
                   <dt className="text-zinc-500">Watch paths</dt>
                   <dd>
-                    <input
+                    <textarea
                       aria-label="Watch paths"
                       value={configWatchPaths}
                       onChange={(event) => setConfigWatchPaths(event.target.value)}
-                      className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-emerald-400"
-                      placeholder="apps/web,packages/shared (optional)"
+                      rows={2}
+                      className="w-full resize-y rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-emerald-400"
+                      placeholder="src/**, package.json"
                     />
+                    <p className="mt-1 text-[11px] leading-5 text-zinc-600">
+                      Comma- or newline-separated paths/globs. Leave empty to deploy on any push to this branch.
+                    </p>
                   </dd>
                 </div>
                 <div className="flex justify-between gap-3"><dt className="text-zinc-500">Server node</dt><dd className="text-right text-zinc-300">{project.node.name}</dd></div>

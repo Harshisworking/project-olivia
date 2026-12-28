@@ -390,12 +390,13 @@ app.get<{ Params: { containerId: string } }>("/containers/:containerId/logs", as
   reply.hijack();
   response.writeHead(200, {
     "content-type": "text/event-stream; charset=utf-8",
-    "cache-control": "no-cache",
+    "cache-control": "no-cache, no-transform",
     connection: "keep-alive",
     "x-accel-buffering": "no",
   });
+  response.flushHeaders();
 
-  const child = spawn("docker", ["logs", "--tail", "200", "-f", request.params.containerId], { shell: false });
+  const child = spawn("docker", ["logs", "--tail", "100", "-f", request.params.containerId], { shell: false });
   const stdoutRl = readline.createInterface({
     input: child.stdout,
     crlfDelay: Infinity,
@@ -422,15 +423,13 @@ app.get<{ Params: { containerId: string } }>("/containers/:containerId/logs", as
   };
 
   const sendLine = (line: string) => {
-  if (closed || response.writableEnded) return;
-  const formatted = line
-    .split(/\r?\n/)
-    .map((part) => `data: ${part}`)
-    .join("\n");
-  response.write(`${formatted}\n\n`);
-};
-
-
+    if (closed || response.writableEnded) return;
+    const formatted = line
+      .split(/\r?\n/)
+      .map((part) => `data: ${part}`)
+      .join("\n");
+    response.write(`event: log\n${formatted}\n\n`);
+  };
 
   stdoutRl.on("line", sendLine);
   stderrRl.on("line", (line) => {
@@ -446,7 +445,7 @@ app.get<{ Params: { containerId: string } }>("/containers/:containerId/logs", as
 
   child.on("error", () => closeStream());
 
-  request.raw.on("close", closeStream);
+  response.on("close", closeStream);
 });
 
 // Remove container and optional Nginx vhost

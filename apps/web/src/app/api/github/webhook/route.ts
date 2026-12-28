@@ -37,16 +37,24 @@ function matchesWatchPaths(
   if (!watchPaths || !watchPaths.trim()) {
     return true;
   }
-  const prefixes = watchPaths
-    .split(",")
-    .map((p) => p.trim().replace(/^\/+|\/+$/g, ""))
+  const patterns = watchPaths
+    .split(/[,\r\n]+/)
+    .map((pattern) => pattern.trim().replace(/^\/+|\/+$/g, ""))
     .filter(Boolean);
 
-  if (prefixes.length === 0) return true;
+  if (patterns.length === 0) return true;
 
-  return changedFiles.some((file) =>
-    prefixes.some((prefix) => file === prefix || file.startsWith(`${prefix}/`))
-  );
+  return changedFiles.some((file) => patterns.some((pattern) => {
+    const escapedPattern = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+    const globPattern = escapedPattern
+      .replace(/\*\*/g, "\u0000")
+      .replace(/\*/g, "[^/]*")
+      .replace(/\u0000/g, ".*");
+    if (new RegExp(`^${globPattern}$`).test(file)) return true;
+
+    return !pattern.includes("*") &&
+      (file === pattern || file.startsWith(`${pattern}/`));
+  }));
 }
 
 export async function POST(req: NextRequest) {
@@ -113,8 +121,9 @@ export async function POST(req: NextRequest) {
   });
 
   const matching = projects.filter((p) => {
+    if (!p.autoDeploy) return false;
     if (normalizeRepoUrl(p.repoUrl) !== cloneUrl) return false;
-    return matchesWatchPaths(changedFiles, p.watchPaths ?? p.subpath ?? null);
+    return matchesWatchPaths(changedFiles, p.watchPaths);
   });
 
   const triggered: string[] = [];
