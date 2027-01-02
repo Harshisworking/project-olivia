@@ -4,6 +4,7 @@ import { triggerAgentDeploy } from "@/lib/agent-client";
 import { requireSession } from "@/lib/auth-guard";
 import { decryptSecret } from "@/lib/crypto";
 import { db } from "@/lib/db";
+import { getInstallationToken } from "@/lib/github"; // <-- update path/name if different
 import { attachProjectDatabaseLinks } from "@/lib/project-database-links";
 import { getCallbackUrl } from "@/lib/url";
 
@@ -75,6 +76,16 @@ export async function POST(
     envVars[link.envKey] =
       `${link.protocol}://${targetDns}:${link.targetProject.containerPort}`;
   }
+
+  // Look up the project owner's GitHub App installation and mint a short-lived clone token
+  const installation = await db.gitHubInstallation.findFirst({
+    where: { userId: project.userId },
+    select: { installationId: true },
+  });
+
+  const gitToken = installation
+    ? await getInstallationToken(installation.installationId)
+    : undefined;
 
   // Check active deployment + create atomically to prevent double-click races
   const deployment = await db.$transaction(async (tx) => {
@@ -149,6 +160,7 @@ export async function POST(
     envVars,
     networkName,
     ...(networkAlias ? { networkAlias } : {}),
+    ...(gitToken ? { gitToken } : {}),
     mode: "FULL_BUILD",
     callbackUrl,
   };
