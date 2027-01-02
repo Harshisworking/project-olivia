@@ -40,6 +40,7 @@ type DeployPayload = Pick<
   | "envVars"
   | "networkName"
   | "networkAlias"
+  | "githubToken"
   | "callbackUrl"
 >;
 
@@ -77,6 +78,7 @@ const deployPayloadSchema = DeployRequestSchema.pick({
   envVars: true,
   networkName: true,
   networkAlias: true,
+  githubToken: true,
   callbackUrl: true,
 });
 
@@ -153,6 +155,7 @@ async function deployInBackground(payload: DeployPayload, stream: DeploymentLogS
       envVars: payload.envVars,
       networkName: payload.networkName,
       networkAlias: payload.networkAlias,
+      gitToken: payload.githubToken,
       onLog,
     });
 
@@ -509,7 +512,7 @@ app.post("/databases/provision", async (request, reply) => {
 app.delete<{ Params: { volumeName: string } }>("/volumes/:volumeName", async (request, reply) => {
   const { volumeName } = request.params;
   if (!DOCKER_NAME_RE.test(volumeName) || !volumeName.startsWith("olivia-vol-")) {
-    return reply.code(400).send({error:"Invalid volume name"});
+    return reply.code(400).send({ error: "Invalid volume name" });
   }
   try {
     await removeDockerVolume(volumeName);

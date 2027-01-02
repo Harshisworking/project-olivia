@@ -23,6 +23,7 @@ export interface DeployOptions {
     onLog: (line: string) => void;
     networkName?: string;
     networkAlias?: string;
+    gitToken?: string;
 }
 
 export interface DeployResult {
@@ -37,7 +38,8 @@ async function cloneRepo(
     repoUrl: string,
     branch: string,
     workspaceDir: string,
-    onLog: (line: string) => void
+    onLog: (line: string) => void,
+    gitToken?: string
 ): Promise<void> {
     if (fs.existsSync(workspaceDir)) {
         fs.rmSync(workspaceDir, { recursive: true, force: true });
@@ -45,17 +47,29 @@ async function cloneRepo(
 
     fs.mkdirSync(path.dirname(workspaceDir), { recursive: true });
 
+    const authedUrl =
+        gitToken && repoUrl.startsWith("https://")
+            ? repoUrl.replace("https://", `https://x-access-token:${gitToken}@`)
+            : repoUrl;
+
+    const sanitize = (text: string) =>
+        gitToken ? text.replaceAll(gitToken, "***") : text;
+
     try {
         onLog(`Cloning ${repoUrl} (branch: ${branch})...`);
         await runCommand(
             "git",
-            ["clone", "--depth", "1", "--branch", branch, repoUrl, workspaceDir],
-            { timeoutMs: 60_000, onStdout: onLog, onStderr: onLog }
+            ["clone", "--depth", "1", "--branch", branch, authedUrl, workspaceDir],
+            {
+                timeoutMs: 60_000,
+                onStdout: (line) => onLog(sanitize(line)),
+                onStderr: (line) => onLog(sanitize(line)),
+            }
         );
     } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
+        const message = sanitize(err instanceof Error ? err.message : String(err));
         onLog(`Git clone failed: ${message}`);
-        throw err;
+        throw new Error(message);
     }
 }
 
@@ -203,7 +217,7 @@ export async function deployContainer(opts: DeployOptions): Promise<DeployResult
     let imageBuilt = false;
 
     try {
-        await cloneRepo(opts.repoUrl, opts.branch, workspaceDir, opts.onLog);
+        await cloneRepo(opts.repoUrl, opts.branch, workspaceDir, opts.onLog, opts.gitToken);
         const detection = await buildImage(workspaceDir, imageTag, opts.onLog, opts.envVars);
         imageBuilt = true;
 
