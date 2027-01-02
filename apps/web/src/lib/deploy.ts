@@ -2,6 +2,7 @@ import { DeployRequest } from "@olivia/shared";
 import { triggerAgentDeploy } from "@/lib/agent-client";
 import { decryptSecret } from "@/lib/crypto";
 import { db } from "@/lib/db";
+import { getInstallationToken } from "@/lib/github";
 import { attachProjectDatabaseLinks } from "@/lib/project-database-links";
 import { getCallbackUrl } from "@/lib/url";
 
@@ -48,6 +49,7 @@ export async function triggerProjectDeploy(
     return { ok: false, status: 404, error: "Project not found" };
   }
 
+  // Decrypt env vars BEFORE creating the Deployment row so a bad secret never leaves a stuck QUEUED row
   let envVars: Record<string, string>;
   try {
     envVars = Object.fromEntries(
@@ -62,17 +64,43 @@ export async function triggerProjectDeploy(
     };
   }
 
+  // Inject inter-service DNS links from Workspace ServiceLinks
   for (const link of project.outgoingLinks) {
     const targetDns = link.targetProject.dnsName ?? link.targetProject.slug;
     envVars[link.envKey] =
       `${link.protocol}://${targetDns}:${link.targetProject.containerPort}`;
   }
 
+  // Mint a short-lived clone token from the owner's GitHub App installation
+  let gitToken: string | undefined;
+  try {
+    // Pick the installation for the account that owns the repo
+    const repoOwner = new URL(project.repoUrl).pathname.split("/")[1];
+    const installation = await db.gitHubInstallation.findFirst({
+      where: {
+        userId: project.userId,
+        accountLogin: { equals: repoOwner, mode: "insensitive" },
+      },
+      select: { installationId: true },
+    });
+    gitToken = installation
+      ? (await getInstallationToken(installation.installationId)).token
+      : undefined;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      status: 502,
+      error: `Failed to get GitHub token: ${message}`,
+    };
+  }
+
+  // Check active deployment + create atomically to prevent double-click races
   const deployment = await db.$transaction(async (tx) => {
     const active = await tx.deployment.findFirst({
       where: {
         projectId: project.id,
-        status: { in: ["QUEUED", "BUILDING"] },
+        status: { in: ["QUEUED", "BUILDING", "DEPLOYING"] },
       },
       select: { id: true },
     });
@@ -114,6 +142,7 @@ export async function triggerProjectDeploy(
     };
   }
 
+  // Prefer Workspace bridge network if the project belongs to a Workspace
   const networkName = project.workspace?.networkName ?? dbNetworkName;
   const networkAlias = project.workspace
     ? (project.dnsName ?? project.slug)
@@ -144,6 +173,7 @@ export async function triggerProjectDeploy(
     envVars,
     networkName,
     ...(networkAlias ? { networkAlias } : {}),
+    githubToken: gitToken,
     mode: "FULL_BUILD",
     callbackUrl,
   };
